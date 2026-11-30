@@ -541,15 +541,20 @@ fig, axs, _ = filter.plot_detections(res, grid_dict, ssc_table,
                                 ghosts=ghosts, show_ghosts=True)
 
 # %%
+# uhh let's just check, can i make spurs that look very cold with gaussian noise around this filter?
+xx=np.linspace(-10,10,1000)
+A, w, sigma = 2, 0.1, 0.5
+yy = filter.generic_signal(xx, A, w)
 
-ghosts[0]
+xx_rand = np.random.uniform(-10,10,10000)
+yy_rand = filter.generic_signal(xx_rand, A, w)
+yy_noise = np.random.normal(loc=0, scale=sigma, size=len(yy_rand))
 
-# %%
+
+
 fig, ax = plt.subplots()
-ax.scatter(res['phi1'], res['v_gsr'], c='k', s=.1)
-
-
-
+ax.plot(xx, yy, lw=1)
+ax.scatter(xx_rand, yy_rand+yy_noise, s=0.1, c='k')
 # %%
 # #       scratch / tests. 
 # ### try generating a stream, idk....
