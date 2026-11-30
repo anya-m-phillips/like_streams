@@ -42,9 +42,12 @@ import artpop
 
 import inputs
 # %%
+GRID_KEYS = ['phi2', 'pm_phi1', 'pm_phi2', 'v_gsr'] # same order as nll_model_full
+streamwidths_test = {'phi2':0.1, "pm_phi1":0.1, "pm_phi2":0.02, "v_gsr":0.5}
+
 def make_grid_dict(ssc_table, phi1_range=None, 
                    phys_width_max = 1, # kpc
-                   n_points=100, grid_keys=filter.GRID_KEYS):
+                   n_points=100, grid_keys=GRID_KEYS):
     """
     assemble the grid to search based on a
     straight stream coordinates table that includes
@@ -94,7 +97,7 @@ def make_grid_dict(ssc_table, phi1_range=None,
     n_sig = n_points
 
     for key in grid_keys:
-        grid_dict['sig_'+key] = np.linspace(0.2, 3, n_sig) * filter.streamwidths_test[key]
+        grid_dict['sig_'+key] = np.linspace(0.2, 3, n_sig) * streamwidths_test[key]
    
     return grid_dict
 
@@ -295,8 +298,6 @@ def nll_model_full(ssc, params,
     return np.array(nlls), np.array(delta_lls)
 
 
-GRID_KEYS = ['phi2', 'pm_phi1', 'pm_phi2', 'v_gsr'] # same order as nll_model_full
-streamwidths_test = {'phi2':0.1, "pm_phi1":0.1, "pm_phi2":0.02, "v_gsr":0.5}
 
 def _sig_grid(grid_dict, key):
     """

@@ -333,7 +333,7 @@ def sweep_key(params):
 
 with open('sweep', 'rb') as handle:
     sweep_results = {normalize_key(k): v for k, v in pickle.load(handle).items()}
-# %%
+
 
 # %%
 # plot: each column varies one parameter, the other five held at FIDUCIAL.
@@ -355,13 +355,13 @@ labels=[r'$\phi_2~[\degree]$',
         r'$\mu_{\phi_1}~[\rm mas~yr^{-1}]$', 
         r'$\mu_{\phi_2}~[\rm mas~yr^{-1}]$', 
         r'$v_{\rm GSR}$ [km/s]']
-dim = 1 #<-- v_gsrk
+dim = 3 #<-- v_gsrk
 
 phi1_range = (-80, -40)
 
 ylims = [0,2,2,6]
 
-run_filter=True
+run_filter=False
 
 for j, (col, vals) in enumerate(SWEEP.items()):
     name, fmt = COL_LABELS[col]
@@ -462,26 +462,41 @@ for j, (col, vals) in enumerate(SWEEP.items()):
 fid_str = ', '.join('%s=%s' % (COL_LABELS[k][0], COL_LABELS[k][1](v)) for k, v in FIDUCIAL.items())
 # fig.suptitle('fiducial: ' + fid_str, y=1.0)
 # fig.tight_layout()
-fig.savefig(repo_path+'/figures/impact_sweep_grid_%s.pdf'%GRID_KEYS[dim], dpi=300, bbox_inches='tight')
+# fig.savefig(repo_path+'/figures/impact_sweep_grid_%s.pdf'%GRID_KEYS[dim], dpi=300, bbox_inches='tight')
 # %%
-#
-ghost_flags
-zs = margs[dim]['z']
-zs[ipks]
-# %%
-
-# %%
+import astropy.constants as const
 ### RUNNING THE FILTER ON SOME OF THE RESULT.
-ii = 3 #<-- idk..
+ii = 2 #<-- idk..
 col, vals = list(SWEEP.items())[ii]
-print(col)
-jj = 0
+# print(col)
+jj = 4
 val = vals[jj]
-res = sweep_results[sweep_key(dict(FIDUCIAL, **{col: val}))]
-res['phi1_pert'][0]
+indict = sweep_results[sweep_key(dict(FIDUCIAL, **{col: val}))]
+
+b = val*u.kpc
+mass = FIDUCIAL['mass']*u.Msun
+vtot = FIDUCIAL['vtot']*u.km/u.s
+theta, phi = FIDUCIAL['theta'], FIDUCIAL['phi']
+
+b_trl, w_trl = impact_directions(theta, phi)
+
+vperp = vtot *np.sqrt(w_trl[1]**2 + w_trl[2]**2)
+
+rs = chandra_r50(Msub=mass)
+rt = rt_rs_fixed * rs
+
+A_phys = const.G*mass*vperp/(b*vtot**2)
+print(A_phys.to(u.km/u.s))
+w_phys = b*vtot / vperp
+print(w_phys.to(u.pc))
+
+dmed = np.median(ssc_table['distance']) * u.kpc
+w_ang = (w_phys.to(u.kpc).value/dmed.to(u.kpc).value)*u.radian.to(u.degree)
+
+
 
 # %%
-ssc_table, _, _ = inputs.inputs_galactocentric(res['stars_w'], res['prog_w'], Glim=None,
+ssc_table, _, _ = inputs.inputs_galactocentric(indict['stars_w'], indict['prog_w'], Glim=None,
                                                      stream_frame=gc.GD1Koposov10)
 
 grid_dict = filter.make_grid_dict(ssc_table, phi1_range=(-80, -40))
@@ -511,7 +526,7 @@ for ipk in ipks:
     w_pk = w_meds[dim][ipk]
     A_pk = margs[dim]['q'][ipk, 1] # <-- q is the 0.25, 0.5, 0.75 quantile. 
 
-    print(A_pk)
+    print(A_pk, w_pk)
     window_width = max(grid_dict['w']) * filter_window_factor
     ### this is a fudge; should be doing something more like marginal_A to get "best" slope and intercept parameters.
     m_pk, b_pk = filter.fit_baseline(ssc_table, filter.GRID_KEYS[dim], l_pk, w_pk, A_pk,
@@ -522,7 +537,15 @@ for ipk in ipks:
 
 
     xx = np.linspace(l_pk - window_width, l_pk+window_width, 400)
-    ax.plot(xx, filter.generic_signal(xx, A_pk, w_pk, l_pk, m_pk, b_pk), lw=1, c='mediumseagreen')
+    ax.plot(xx, filter.generic_signal(xx, A_pk, w_pk, l_pk, m_pk, b_pk), 
+            lw=1, c='mediumseagreen')
+
+print(A_phys.to(u.km/u.s).value, w_ang)
+ax.plot(xx, filter.generic_signal(xx, A_phys.to(u.km/u.s).value, w_ang, indict['phi1_pert'][0], m_pk, b_pk), 
+        lw=1, c='blue')
+# ax.set_ylim(-5,5)
+
+ax.set_xlim(-80, -40)
 # %%
 # ghost tests from the shape of p(w | l). rerun=True searches the peaks with no parent
 # again on a w grid extended past max(w), to see if p(w | l) follows the edge.
@@ -550,11 +573,10 @@ xx_rand = np.random.uniform(-10,10,10000)
 yy_rand = filter.generic_signal(xx_rand, A, w)
 yy_noise = np.random.normal(loc=0, scale=sigma, size=len(yy_rand))
 
-
-
 fig, ax = plt.subplots()
-ax.plot(xx, yy, lw=1)
+# ax.plot(xx, yy, lw=1)
 ax.scatter(xx_rand, yy_rand+yy_noise, s=0.1, c='k')
+ax.set_ylim(-5,5)
 # %%
 # #       scratch / tests. 
 # ### try generating a stream, idk....
