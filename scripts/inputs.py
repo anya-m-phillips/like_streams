@@ -285,7 +285,7 @@ def jake_streamtab_from_galcen(stars_w, prog_w):
 
 def inputs_galactocentric(stars_w, prog_w=None, potential=None, paint_seed=42, noise_seed=42,
                           Glim=24., m_pop=None, 
-                          stream_frame='great_circle', #<--- 'great_circle' or 'galactocentric'
+                          stream_frame='great_circle', #<--- 'great_circle' or 'galactocentric' or a pre-defined streamframe to transform to. 
                           distance=None, # if the streamframe is 'galactocentric' re-scale the magnitudes as if the progenitor is at this distance (if not none). TODO helper function for earth-progenitor distance.  
                           subtract_orbit=True, #<-- only active if stream_frame='galactocentric
                           **track_kwargs):
@@ -335,9 +335,8 @@ def inputs_galactocentric(stars_w, prog_w=None, potential=None, paint_seed=42, n
         tab['v_gsr']    = streamframe_data.radial_velocity.to(u.km/u.s).value # km/s
         tab['distance'] = streamframe_data.distance.to(u.kpc).value #kpc
 
-
-
-    if stream_frame=='galactocentric':
+    ##### OPTION 2: galactocentric streamframe coordinates aligned with the progenitor position/velocity
+    elif stream_frame=='galactocentric':
         tab, prog_r = jake_streamtab_from_galcen(stars_w, prog_w)
 
         if distance is None:
@@ -345,6 +344,28 @@ def inputs_galactocentric(stars_w, prog_w=None, potential=None, paint_seed=42, n
         else:
             tab['distance'] = tab['r'] - prog_r + distance #<--- put the stream as if the progenitor is at this distance... a little wack maybe. 
         
+    ##### OPTION 3: pre-defined streamframe with astropy coordinates, e.g. gc.GD1Koposov10 or whatever.
+    else: # this is the case where streamframe is an astropy coordinate frame 
+        streamframe = stream_frame
+        pos = stars_w[:,:3] * u.kpc
+        vel = stars_w[:,3:] * u.km/u.s
+        rep = CartesianRepresentation(pos.T)
+        rep_vel = CartesianDifferential(vel.T)
+        rep = rep.with_differentials(rep_vel)
+
+        # create coords in galactocentric frame
+        galcen_frame = Galactocentric()
+        coords_galcen = SkyCoord(rep, frame=galcen_frame) 
+        streamframe_data = coords_galcen.transform_to(streamframe)
+
+        tab = viamock.xv_to_table(stars_w) 
+        tab['phi1']     = streamframe_data.phi1.to(u.degree).value #degree / remove units
+        tab['phi2']     = streamframe_data.phi2.to(u.degree).value #deg
+        tab['pm_phi1']  = streamframe_data.pm_phi1_cosphi2.to(u.mas/u.yr).value #mas/yr
+        tab['pm_phi2']  = streamframe_data.pm_phi2.to(u.mas/u.yr).value
+        tab['v_gsr']    = streamframe_data.radial_velocity.to(u.km/u.s).value # km/s
+        tab['distance'] = streamframe_data.distance.to(u.kpc).value #kpc 
+
 
     # then paint and noise only cares about the distance column! 
     ssc_table = paint_and_noise(tab, paint_seed=paint_seed, noise_seed=noise_seed, Glim=Glim, m_pop=m_pop)
@@ -354,13 +375,14 @@ def inputs_galactocentric(stars_w, prog_w=None, potential=None, paint_seed=42, n
     track = None
     if prog_w is not None:
         ##### NEED AN OPTION FOR GALACTOCENTRIC VS OBSERVED FRAME!!!
-        if stream_frame=='great_circle':
-            sf = streamframe #<-- the astropy coordinate frame object
+
         if stream_frame=='galactocentric':
             if subtract_orbit==False:
                 sf, track=None, None
                 return ssc_table, sf, track
             sf = None #<-- so that the prog track will default to jake's frame
+        else: #<-- 'great_circle' or pre-defined versions... 
+            sf = streamframe #<-- the astropy coordinate frame object
         track = prog_track_in_frame(prog_w, sf, potential=potential, **track_kwargs)
         if stream_frame=='galactocentric':
             track['v_gsr']=track['vr']
