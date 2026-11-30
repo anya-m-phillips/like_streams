@@ -54,16 +54,16 @@ orbit='gd1'
 
 #  example of good perturbation that i generate
 perturber_dict = {
-    "mass":5e5,
+    "mass":5e6,
     # "mass":1e7,
-    "scaleRadius":0.2,
-    "truncationRadius":0.2,
+    "scaleRadius":1,
+    "truncationRadius":0.1,
     "b":0,
-    "v": 85,
+    "v": 150,
     "t_impact":0.25 / tse.timeUnitGyr,
     'phi1_today':20,
     # "phi1_today":6,
-    'b_trl':np.array([0,0,1]),
+    'b_trl':np.array([0,1,0]),
     'v_trl':np.array([1/np.sqrt(2),1/np.sqrt(2),0]),
     # 'v_trl':np.array([1,0,0]),
     'ramp_frac':0.1 # idk
@@ -143,7 +143,7 @@ prog_mass = 1.12e4
 ssc_table, streamframe, track = inputs.inputs_galactocentric(stars_w, prog_w, 
                                                              potential=pot_total, 
                                                              distance=None, #kpc
-                                                             stream_frame='great_circle',
+                                                             stream_frame=gc.GD1Koposov10,
                                                              subtract_orbit=True,
                                                              Glim=22, m_pop=prog_mass) # TODO: LET THE SSP TOTAL MASS CHANGE!
 
@@ -233,7 +233,8 @@ margs = [filter.marginal_A(res, grid_dict, k) for k in tqdm(range(len(filter.GRI
 # to get margs['z'] (or the detection statistic) we've inverted a standard gaussian CDF at P_+
 # %%
 # detections: local maxima of |z(l)| that reach z_thresh -- 
-z_thresh = 3
+z_thresh = 0
+
 peaks = filter.find_z_peaks(margs, z_thresh=z_thresh) # finds peaks in the amplitude (in units of its uncertainty) along the stream
 # ghost tests from the shape of p(w | l). rerun=True searches the peaks with no parent
 # again on a w grid extended past max(w), to see if p(w | l) follows the edge.
