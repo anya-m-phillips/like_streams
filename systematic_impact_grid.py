@@ -20,6 +20,8 @@ import functions as f
 import tsetse as tse
 import inputs
 from streamframe import StreamFrame
+
+# other packages... 
 from tqdm import tqdm
 from matplotlib.gridspec import GridSpec
 from matplotlib.gridspec import GridSpecFromSubplotSpec
@@ -49,8 +51,8 @@ KMS_TO_KPCMYR = (u.km/u.s).to(u.kpc/u.Myr)   # agama velocities -> jake units
 o = f.extended_grid_info()
 
 rng = np.random.default_rng(42)
-# t_sub = Table.read(repo_path+"/data/impacts_withlmc_full.csv")
-t_sub = Table.read('/n/home02/amphillips/THE_STREAM_IMPACT_EXPLORER/data/impacts_withlmc_full.csv') #<-- on cannon, need to use the scratch repo.
+t_sub = Table.read(repo_path+"/data/impacts_withlmc_full.csv")
+# t_sub = Table.read('/n/home02/amphillips/THE_STREAM_IMPACT_EXPLORER/data/impacts_withlmc_full.csv') #<-- on cannon, need to use the scratch repo.
 # %%
 # #   plotting distributions of impact properties 
 # plot_cols = ['vtot',
