@@ -20,6 +20,7 @@ import functions as f
 import tsetse as tse
 import inputs
 from streamframe import StreamFrame
+import filter
 
 # other packages... 
 from tqdm import tqdm
@@ -77,9 +78,16 @@ rs = t_sub['subrs']
 rt_rs = rt/rs
 mean_log = np.nanmean(np.log10(rt_rs))
 # fig, ax = plt.subplots()
-# ax.hist(rt_rs, bins=100)
-# ax.axvline(mean_log)
-rt_rs_fixed = 10**mean_log #<-- rs will be 10x the truncation radius. seems typical even if there's a long tail. 
+# ax.hist(np.log10(rt_rs), bins=100, color='k')
+# ax.axvline(mean_log, c='r', lw=1, ls=':')
+# ax.set_xlabel(r'$\log{r_t/r_s}$')
+# ax.axvspan(0, 1.2, alpha=0.2, color='cornflowerblue')
+# ax.set_xlim(right=1.2)
+# ax.set_ylim(top=27000)
+# ax.text(0.2, 25000, r"$r_t>r_s$")
+# ax.text(-0.2, 25000, r"$r_t<r_s$", ha='right')
+
+rt_rs_fixed = 10**mean_log #<-- rs will be ~10x the truncation radius. seems typical even if there's a long tail. 
 # %%
 #------------------------------------------------#
 #   choosing a mass-scale radius relation        #
@@ -116,12 +124,13 @@ def impact_directions(theta, phi):
     w_trl = np.stack([np.cos(phi), -np.sin(phi)*np.sin(theta), np.sin(phi)*np.cos(theta)], axis=-1)
     return b_trl, w_trl
 
-n_theta, n_phi = 8, 8
-theta = np.arange(n_theta) * 2*np.pi/n_theta            # includes pure radial / pure out-of-plane
-phi   = (np.arange(n_phi) + 0.5) * 2*np.pi/n_phi        # half-step offset: avoids phi = 0, 180 deg
-TH, PH = np.meshgrid(theta, phi, indexing='ij')         # PUT THETA, PHI ON A  GRID!!! 
+# example use. 
+# n_theta, n_phi = 8, 8
+# theta = np.arange(n_theta) * 2*np.pi/n_theta            # includes pure radial / pure out-of-plane
+# phi   = (np.arange(n_phi) + 0.5) * 2*np.pi/n_phi        # half-step offset: avoids phi = 0, 180 deg
+# TH, PH = np.meshgrid(theta, phi, indexing='ij')         # PUT THETA, PHI ON A  GRID!!! 
 
-b_trl, w_trl = impact_directions(TH.ravel(), PH.ravel())  # -> perturber_dict['b_trl'], ['v_trl']
+# b_trl, w_trl = impact_directions(TH.ravel(), PH.ravel())  # -> perturber_dict['b_trl'], ['v_trl']
 # %%
 #---------------- DECIDING ON THE GRID POINTS HERE ------------#
 
@@ -276,42 +285,110 @@ def make_perturber_dict(mass, b, vtot, timpact_gyr, theta, phi, phi1_today=phi1_
 PERT_KW = dict(phi1_today=phi1_impact, ramp_frac=0.1, rt_rs=rt_rs_fixed)   # -> make_perturber_dict
 GEN_KW  = dict(Nstars=10000, mass_loss=True, tdis_gyr=0.1)                 # -> gen_perturbed_stream
 
+def _r(v):
+    """round floats to 10 sig figs so keys survive last-bit float differences
+    (e.g. np.logspace in a fresh kernel vs. the value stored in the pickle)."""
+    return float('%.10g' % v) if isinstance(v, (float, np.floating)) else v
+
+def normalize_key(key):
+    """apply _r to every float in a key, including the values of the (name, value) pairs."""
+    return tuple((x[0], _r(x[1])) if isinstance(x, tuple) else _r(x) for x in key)
+
 def sweep_key(params):
     """cache key: the SWEEP parameters (in SWEEP order) + every generation setting."""
-    return (tuple(params[k] for k in SWEEP)
-            + tuple(sorted(PERT_KW.items())) + tuple(sorted(GEN_KW.items())))
+    return normalize_key(tuple(params[k] for k in SWEEP)
+                         + tuple(sorted(PERT_KW.items())) + tuple(sorted(GEN_KW.items())))
 
-# if 'sweep_results' not in globals():
-#     sweep_results = {}
+if 'sweep_results' not in globals():
+    sweep_results = {}
 
-# jobs = []
-# for col, vals in SWEEP.items():
-#     for i, val in enumerate(vals):
-#         jobs.append(sweep_key(dict(FIDUCIAL, **{col: val})))
-# jobs = list(dict.fromkeys(jobs))                        # dedupe, keep order
+jobs = []
+for col, vals in SWEEP.items():
+    for i, val in enumerate(vals):
+        jobs.append(sweep_key(dict(FIDUCIAL, **{col: val})))
+jobs = list(dict.fromkeys(jobs))                        # dedupe, keep order
 
-# for key in tqdm(jobs):
-#     if key in sweep_results:
-#         continue
-#     pdict = make_perturber_dict(**dict(zip(SWEEP, key)), **PERT_KW)   # by name: SWEEP order != arg order
-#     out = tse.gen_perturbed_stream('gd1', pdict, fname=None,
-#                                    save=False, outdir=None, **GEN_KW)
-#     ssc_tab, _, _ = inputs.inputs_galactocentric(out['stars_w'], out['prog_w'], Glim=None,
-#                                                  stream_frame=gc.GD1Koposov10)
-#     sweep_results[key] = {
-#         'phi1': np.asarray(ssc_tab['phi1']),
-#         'v_gsr': np.asarray(ssc_tab['v_gsr']),
-#         'pm_phi1':np.asarray(ssc_tab['pm_phi1']),
-#         'phi1_pert': out['ssc_pert'].phi1.to(u.degree).value,
-#     }
+for key in tqdm(jobs):
+    if key in sweep_results:
+        continue
+    pdict = make_perturber_dict(**dict(zip(SWEEP, key)), **PERT_KW)   # by name: SWEEP order != arg order
+    out = tse.gen_perturbed_stream('gd1', pdict, fname=None,
+                                   save=False, outdir=None, **GEN_KW)
+    
+    ### we'll do this later. 
+    # ssc_tab, _, _ = inputs.inputs_galactocentric(out['stars_w'], out['prog_w'], Glim=None,
+    #                                              stream_frame=gc.GD1Koposov10)
+    sweep_results[key] = {
+        # 'phi1': np.asarray(ssc_tab['phi1']),
+        # 'v_gsr': np.asarray(ssc_tab['v_gsr']),
+        # 'pm_phi1':np.asarray(ssc_tab['pm_phi1']),
+        'phi1_pert': out['ssc_pert'].phi1.to(u.degree).value,
+        'stars_w': out['stars_w'],   # just taking all of the information. 
+        'prog_w': out['prog_w']   # just taking all of the information. 
+    }
 
-# print("done looping; saving results...")
-# with open('sweep', 'wb') as handle:
-#     pickle.dump(sweep_results, handle, protocol=pickle.HIGHEST_PROTOCOL)
+print("done looping; saving results...")
+with open('sweep', 'wb') as handle:
+    pickle.dump(sweep_results, handle, protocol=pickle.HIGHEST_PROTOCOL)
 
-with open('sweep', 'rb') as handle:
-    sweep_results = pickle.load(handle)
+# with open('sweep', 'rb') as handle:
+#     sweep_results = {normalize_key(k): v for k, v in pickle.load(handle).items()}
+# %%
+def make_grid_dict(ssc_table, phi1_range=None, 
+                   phys_width_max = 1, # kpc
+                   n_points=100, grid_keys=filter.GRID_KEYS):
+    """
+    assemble the grid to search based on a
+    straight stream coordinates table that includes
+    distance.
+    
+    if phi1_lo and phi1_hi are left as none then the 
+    locations to search are based on the length of the 
+    stream in phi1.
+    the steps in location are every 1% of the stream length. 
 
+    the maximum width of the signal is based on a physical scale
+    phys_width_max (default 1 kpc). 
+
+    """
+
+    lo, hi = np.quantile(ssc_table['phi1'], [0.05,0.95])
+    stream_length = hi-lo
+    if stream_length>200:
+        lo, hi=-100,100
+        stream_length=hi-lo
+
+
+    if phi1_range is not None: # edit lo, hi if the user supplies them. 
+        lo, hi = phi1_range
+
+
+    wmin = stream_length / 2000 #<-- idk
+
+    width_max_physical = phys_width_max
+    dist_avg = np.mean(ssc_table['distance']) 
+    maxwidth_angle = width_max_physical / dist_avg * u.radian.to(u.degree)
+    wmax = maxwidth_angle# stream_length / 20
+    w_grid = np.geomspace(wmin, wmax, n_points) # this basically makes sense for GD1; trying to keep it proportional for the stubbier streams. 
+
+
+    d_phi1 = stream_length/100
+    lo+=wmax
+    hi-=wmax
+    loc_grid = np.arange(lo, hi, d_phi1) # degree increments. 
+    # loc_grid = np.arange(-80, -40, d_phi1)
+
+
+    grid_dict = {
+    "l": loc_grid,
+    "w": w_grid,
+    }
+    n_sig = n_points
+
+    for key in grid_keys:
+        grid_dict['sig_'+key] = np.linspace(0.2, 3, n_sig) * filter.streamwidths_test[key]
+   
+    return grid_dict
 # %%
 # plot: each column varies one parameter, the other five held at FIDUCIAL.
 COL_LABELS = {
@@ -325,83 +402,257 @@ COL_LABELS = {
 
 nrow, ncol = len(m_vals), len(SWEEP)
 fig, axs = plt.subplots(nrow, ncol, figsize=[3*ncol, 3*nrow], sharex=True, sharey=True)
-plt.subplots_adjust(wspace=0, hspace=0)
+plt.subplots_adjust(wspace=0.05, hspace=0.05)
+
+GRID_KEYS = filter.GRID_KEYS
+labels=[r'$\phi_2~[\degree]$', 
+        r'$\mu_{\phi_1}~[\rm mas~yr^{-1}]$', 
+        r'$\mu_{\phi_2}~[\rm mas~yr^{-1}]$', 
+        r'$v_{\rm GSR}$ [km/s]']
+dim = 1 #<-- v_gsrk
+
+phi1_range = (-80, -40)
+
+ylims = [0,2,2,6]
+
+run_filter=True
+
 for j, (col, vals) in enumerate(SWEEP.items()):
     name, fmt = COL_LABELS[col]
     axs[0, j].set_title('vary %s' % name)
     for i, val in enumerate(vals):
         ax = axs[i, j]
-        res = sweep_results[sweep_key(dict(FIDUCIAL, **{col: val}))]
-        ax.scatter(res['phi1'], res['v_gsr'], c='k', s=.05, rasterized=True)
+        indict = sweep_results[sweep_key(dict(FIDUCIAL, **{col: val}))]
+
+        ssc_table, _, _ = inputs.inputs_galactocentric(indict['stars_w'], indict['prog_w'], Glim=None,
+                                                     stream_frame=gc.GD1Koposov10)
+
+        ax.scatter(ssc_table['phi1'], ssc_table[GRID_KEYS[dim]], c='k', s=.05, rasterized=True)
         # ax.axvline(res['phi1_pert'], c='r', lw=1)
         ax.text(0.03, 0.92, '%s = %s' % (name, fmt(val)), transform=ax.transAxes,
                 va='top', fontsize=10,
                 color='C0' if i == I_FID[col] else 'k')   # fiducial panel in blue
         if j == 0:
-            ax.set_ylabel(r'$v_{\rm GSR}$ [km/s]')
+            ax.set_ylabel(labels[dim])
         if i == nrow-1:
             ax.set_xlabel(r'$\phi_1$ [deg]')
 
-        ax.set_xlim(-80, -40)
-        ax.set_ylim(-15,15)
+
+        if run_filter:
+            ##### RUN THE FILTER AND EXTRACT LIKELIHOOD PEAKS
+            grid_dict = make_grid_dict(ssc_table, phi1_range=phi1_range)
+            filter_window_factor = 3. # filter window half-width = filter_window_factor*max(w grid)
+            unc=False
+
+            # filter grid search
+            res = filter.gridsearch(grid_dict, ssc_table, uncertainties=unc,
+                                    filter_window_factor=filter_window_factor,
+                                    min_stars=15)
+            # marginalized A values
+            margs = [filter.marginal_A(res, grid_dict, k) for k in tqdm(range(len(filter.GRID_KEYS)))] 
+            w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior='flat')[0][:,0] for k in tqdm(range(len(filter.GRID_KEYS)))]
+            prof = filter.profile_best(res, grid_dict)
+
+            z_thresh = 6
+            peaks = filter.find_z_peaks(margs, z_thresh=z_thresh) # finds peaks in the amplitude (in units of its uncertainty) along the stream
+
+
+            ipks = peaks[dim]
+            ghosts = filter.ghost_flags(margs, grid_dict, res, peaks,
+                                        rerun=True, ssc=ssc_table, uncertainties=unc)
+            ghost_flags = ghosts[dim]['flag']
+
+
+            ### i want the index of the highest z peak *that is not a ghost lol
+            zs = margs[dim]['z'][ipks] #<-- no quantiles, just one number per phi1/amp pair,
+            if len(zs[~ghost_flags])>0:
+                zmax_idx = np.argmax(zs[~ghost_flags])
+            else:
+                zmax_idx =0 
+
+
+            ### picking the minimum-offset peak to the true perturbation location...
+            # if len(ipks)>1:
+            #     lpks = grid_dict['l'][ipks]
+            #     offsets = lpks - indict['phi1_pert'][0]
+
+            #     min_ipk_idx = np.argmin(offsets)
+
+            # else:
+            #     min_ipk_idx=0
+
+            for kk, ipk in enumerate(ipks[~ghost_flags]):
+                # isghost = ghost_flags[kk]
+                # if isghost:
+                #     continue
+                l_pk = grid_dict['l'][ipk]
+                w_pk = w_meds[dim][ipk]
+                A_pk = margs[dim]['q'][ipk, 1] # <-- q is the 0.25, 0.5, 0.75 quantile. 
+
+                # print(A_pk)
+                window_width = max(grid_dict['w']) * filter_window_factor
+                ### this is a fudge; should be doing something more like marginal_A to get "best" slope and intercept parameters.
+                m_pk, b_pk = filter.fit_baseline(ssc_table, GRID_KEYS[dim], l_pk, w_pk, A_pk,
+                                                prof['sig'][ipk, dim], #<-- instead of prof should be marginalizing like with w.
+                                                window_width, uncertainties=unc,
+                                                precision_limits=None)
+
+
+
+                xx = np.linspace(l_pk - window_width, l_pk+window_width, 400)
+                ax.plot(xx, filter.generic_signal(xx, A_pk, w_pk, l_pk, m_pk, b_pk), 
+                        c='mediumseagreen' if kk==zmax_idx else 'salmon', 
+                        lw=3 if kk==zmax_idx else 1)       
+
+                if kk==zmax_idx: #<-- won't work perfectly but ok for now. 
+                    ax.text(0.9, 0.1, r'$A=%.2f$'%A_pk, ha='right', va='bottom',
+                            transform=ax.transAxes, fontsize=10)
+
+        ax.set_xlim(phi1_range)
+
+        ax.set_ylim(-ylims[dim], ylims[dim])
         ax.set_box_aspect(1)
 
 fid_str = ', '.join('%s=%s' % (COL_LABELS[k][0], COL_LABELS[k][1](v)) for k, v in FIDUCIAL.items())
 # fig.suptitle('fiducial: ' + fid_str, y=1.0)
-fig.tight_layout()
-# fig.savefig(repo_path+'/figures/impact_sweep_grid.png', dpi=150, bbox_inches='tight')
+# fig.tight_layout()
+fig.savefig(repo_path+'/figures/impact_sweep_grid_%s.pdf'%GRID_KEYS[dim], dpi=300, bbox_inches='tight')
+# %%
+#
+ghost_flags
+zs = margs[dim]['z']
+zs[ipks]
+# %%
+
+# %%
+### RUNNING THE FILTER ON SOME OF THE RESULT.
+ii = 3 #<-- idk..
+col, vals = list(SWEEP.items())[ii]
+print(col)
+jj = 0
+val = vals[jj]
+res = sweep_results[sweep_key(dict(FIDUCIAL, **{col: val}))]
+res['phi1_pert'][0]
+
+# %%
+ssc_table, _, _ = inputs.inputs_galactocentric(res['stars_w'], res['prog_w'], Glim=None,
+                                                     stream_frame=gc.GD1Koposov10)
+
+grid_dict = make_grid_dict(ssc_table, phi1_range=(-80, -40))
+filter_window_factor = 3. # filter window half-width = filter_window_factor*max(w grid)
+unc=False
+
+# filter grid search
+res = filter.gridsearch(grid_dict, ssc_table, uncertainties=unc,
+                        filter_window_factor=filter_window_factor,
+                        min_stars=15)
+# marginalized A values
+margs = [filter.marginal_A(res, grid_dict, k) for k in tqdm(range(len(filter.GRID_KEYS)))] 
+w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior='flat')[0][:,0] for k in tqdm(range(len(filter.GRID_KEYS)))]
+prof = filter.profile_best(res, grid_dict)
+# %%
+z_thresh = 6
+peaks = filter.find_z_peaks(margs, z_thresh=z_thresh) # finds peaks in the amplitude (in units of its uncertainty) along the stream
+# %%
+dim = 3
+ipks = peaks[dim]
+
+fig, ax = plt.subplots()
+ax.scatter(ssc_table['phi1'], ssc_table[filter.GRID_KEYS[dim]], s=.1, c='k')
+for ipk in ipks:
+
+    l_pk = grid_dict['l'][ipk]
+    w_pk = w_meds[dim][ipk]
+    A_pk = margs[dim]['q'][ipk, 1] # <-- q is the 0.25, 0.5, 0.75 quantile. 
+
+    print(A_pk)
+    window_width = max(grid_dict['w']) * filter_window_factor
+    ### this is a fudge; should be doing something more like marginal_A to get "best" slope and intercept parameters.
+    m_pk, b_pk = filter.fit_baseline(ssc_table, filter.GRID_KEYS[dim], l_pk, w_pk, A_pk,
+                                    prof['sig'][ipk, dim], #<-- instead of prof should be marginalizing like with w.
+                                    window_width, uncertainties=unc,
+                                    precision_limits=None)
+
+
+
+    xx = np.linspace(l_pk - window_width, l_pk+window_width, 400)
+    ax.plot(xx, filter.generic_signal(xx, A_pk, w_pk, l_pk, m_pk, b_pk), lw=1, c='mediumseagreen')
+# %%
+# ghost tests from the shape of p(w | l). rerun=True searches the peaks with no parent
+# again on a w grid extended past max(w), to see if p(w | l) follows the edge.
+ghosts = filter.ghost_flags(margs, grid_dict, res, peaks,
+                            rerun=True, ssc=ssc_table, uncertainties=unc)
+
+fig, axs, _ = filter.plot_detections(res, grid_dict, ssc_table, 
+                                     uncertainties=unc,
+                                z_thresh=z_thresh, phi1_true=None,#phi1_true,
+                                # subtract_poly=False, poly_deg=5,
+                                # prog_subtracted=prog_subtracted,
+                                keys=['phi2','pm_phi1', 'v_gsr'],#, 'pm_phi1'],
+                                # keep_peaks={'v_gsr':[16]},
+                                margs=margs, 
+                                prof=None, w_meds=w_meds, peaks=peaks,
+                                ghosts=ghosts, show_ghosts=True)
+
+# %%
+
+ghosts[0]
+
+# %%
+fig, ax = plt.subplots()
+ax.scatter(res['phi1'], res['v_gsr'], c='k', s=.1)
 
 
 
 # %%
-#       scratch / tests. 
-### try generating a stream, idk....
-slow = grid['vtot']<200
-close = grid['b']<1
-massive = grid['mass']>1e6
+# #       scratch / tests. 
+# ### try generating a stream, idk....
+# slow = grid['vtot']<200
+# close = grid['b']<1
+# massive = grid['mass']>1e6
 
-use = grid[slow & close & massive]
-row = use[10]
-print(row['mass']/1e7, 
-      row['timpact_gyr'], 
-      row['what_t'],
-      row['vtot'],
-      row['b'])
+# use = grid[slow & close & massive]
+# row = use[10]
+# print(row['mass']/1e7, 
+#       row['timpact_gyr'], 
+#       row['what_t'],
+#       row['vtot'],
+#       row['b'])
 
 
-perturber_dict = {
-    "mass":row['mass'],
-    "scaleRadius":row['subrs'],
-    "truncationRadius":row['subrt'],
-    "b":row['b'],
-    "v": row["vtot"]/3,
-    # "t_impact":-row["timpact_gyr"] / timeUnitGyr,
-    "t_impact":0.2 / timeUnitGyr,
-    'phi1_today':15,
-    'b_trl':np.array([row['bhat_t'], row['bhat_r'], row['bhat_L']]),
-    'v_trl':np.array([row['what_t'], row['what_r'], row['what_L']]),
-    'ramp_frac':0.1 # idk
-}
+# perturber_dict = {
+#     "mass":row['mass'],
+#     "scaleRadius":row['subrs'],
+#     "truncationRadius":row['subrt'],
+#     "b":row['b'],
+#     "v": row["vtot"]/3,
+#     # "t_impact":-row["timpact_gyr"] / timeUnitGyr,
+#     "t_impact":0.2 / timeUnitGyr,
+#     'phi1_today':15,
+#     'b_trl':np.array([row['bhat_t'], row['bhat_r'], row['bhat_L']]),
+#     'v_trl':np.array([row['what_t'], row['what_r'], row['what_L']]),
+#     'ramp_frac':0.1 # idk
+# }
 
-pert_dict_out = tse.gen_perturbed_stream('gd1',
-                                        perturber_dict,
-                                        fname=None,
-                                        Nstars=1000, #<-- since I'm submitting as an array, idrc about making this a little slow...
-                                        save=False, outdir=None,
-                                        # outdir=OUTDIR+'%s/'%orbit,
-                                        mass_loss=True, tdis_gyr=0.1
-                                        )
-# TO-DO EDIT gen_perturbed_stream wrapper so that the pert_location_today (galactocentric coords) can be returned. 
+# pert_dict_out = tse.gen_perturbed_stream('gd1',
+#                                         perturber_dict,
+#                                         fname=None,
+#                                         Nstars=1000, #<-- since I'm submitting as an array, idrc about making this a little slow...
+#                                         save=False, outdir=None,
+#                                         # outdir=OUTDIR+'%s/'%orbit,
+#                                         mass_loss=True, tdis_gyr=0.1
+#                                         )
+# # TO-DO EDIT gen_perturbed_stream wrapper so that the pert_location_today (galactocentric coords) can be returned. 
 
-stars_w, prog_w = pert_dict_out['stars_w'], pert_dict_out['prog_w']
-ssc_table, streamframe, track = inputs.inputs_galactocentric(stars_w, prog_w, Glim=None,
-                                                             stream_frame=gc.GD1Koposov10) #<-- i think this should work so i don't have to fit a streamframe. 
+# stars_w, prog_w = pert_dict_out['stars_w'], pert_dict_out['prog_w']
+# ssc_table, streamframe, track = inputs.inputs_galactocentric(stars_w, prog_w, Glim=None,
+#                                                              stream_frame=gc.GD1Koposov10) #<-- i think this should work so i don't have to fit a streamframe. 
 
-fig, ax = plt.subplots(figsize=[8,3])
-ax.scatter(ssc_table['phi1'],
-           ssc_table['v_gsr'],
-           c='k', s=0.1)
-ax.axvline(pert_dict_out['ssc_pert'].phi1.to(u.degree).value, c='r', lw=1)
+# fig, ax = plt.subplots(figsize=[8,3])
+# ax.scatter(ssc_table['phi1'],
+#            ssc_table['v_gsr'],
+#            c='k', s=0.1)
+# ax.axvline(pert_dict_out['ssc_pert'].phi1.to(u.degree).value, c='r', lw=1)
 
-# ax.set_ylim(-10.0, 10.0)
-# %%
+# # ax.set_ylim(-10.0, 10.0)
+# # %%

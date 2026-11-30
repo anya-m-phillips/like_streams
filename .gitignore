@@ -10,4 +10,4 @@ via_mock_data.zip
 sweep
 
 # Chandra+26 impact table; this file is huge:
-/data/impacts_withlmc.csv 
+/data/impacts_withlmc_full.csv 

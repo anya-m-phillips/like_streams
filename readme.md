@@ -30,7 +30,7 @@ $$
 
 The model is linear in $A, m, b$ and nonlinear in $w, l$. 
 
-![example_filter.png](example_filter.png)
+![example_filter.png](figures/example_filter.png)
 
 We'll use a Gaussian likelihood to optimize for the best parameters, requiring that in each phase space dimension we add the intrinsic stream width parameter $\sigma_{\rm stream}$. 
 
