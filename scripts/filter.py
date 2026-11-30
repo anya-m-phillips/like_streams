@@ -42,6 +42,63 @@ import artpop
 
 import inputs
 # %%
+def make_grid_dict(ssc_table, phi1_range=None, 
+                   phys_width_max = 1, # kpc
+                   n_points=100, grid_keys=filter.GRID_KEYS):
+    """
+    assemble the grid to search based on a
+    straight stream coordinates table that includes
+    distance.
+    
+    if phi1_lo and phi1_hi are left as none then the 
+    locations to search are based on the length of the 
+    stream in phi1.
+    the steps in location are every 1% of the stream length. 
+
+    the maximum width of the signal is based on a physical scale
+    phys_width_max (default 1 kpc). 
+
+    """
+
+    lo, hi = np.quantile(ssc_table['phi1'], [0.05,0.95])
+    stream_length = hi-lo
+    if stream_length>200:
+        lo, hi=-100,100
+        stream_length=hi-lo
+
+
+    if phi1_range is not None: # edit lo, hi if the user supplies them. 
+        lo, hi = phi1_range
+
+
+    wmin = stream_length / 2000 #<-- idk
+
+    width_max_physical = phys_width_max
+    dist_avg = np.mean(ssc_table['distance']) 
+    maxwidth_angle = width_max_physical / dist_avg * u.radian.to(u.degree)
+    wmax = maxwidth_angle# stream_length / 20
+    w_grid = np.geomspace(wmin, wmax, n_points) # this basically makes sense for GD1; trying to keep it proportional for the stubbier streams. 
+
+
+    d_phi1 = stream_length/100
+    lo+=wmax
+    hi-=wmax
+    loc_grid = np.arange(lo, hi, d_phi1) # degree increments. 
+    # loc_grid = np.arange(-80, -40, d_phi1)
+
+
+    grid_dict = {
+    "l": loc_grid,
+    "w": w_grid,
+    }
+    n_sig = n_points
+
+    for key in grid_keys:
+        grid_dict['sig_'+key] = np.linspace(0.2, 3, n_sig) * filter.streamwidths_test[key]
+   
+    return grid_dict
+
+
 def generic_signal(x, A, w, loc=0, m=0, b=0):
     """
 

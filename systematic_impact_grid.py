@@ -299,96 +299,42 @@ def sweep_key(params):
     return normalize_key(tuple(params[k] for k in SWEEP)
                          + tuple(sorted(PERT_KW.items())) + tuple(sorted(GEN_KW.items())))
 
-if 'sweep_results' not in globals():
-    sweep_results = {}
+# if 'sweep_results' not in globals():
+#     sweep_results = {}
 
-jobs = []
-for col, vals in SWEEP.items():
-    for i, val in enumerate(vals):
-        jobs.append(sweep_key(dict(FIDUCIAL, **{col: val})))
-jobs = list(dict.fromkeys(jobs))                        # dedupe, keep order
+# jobs = []
+# for col, vals in SWEEP.items():
+#     for i, val in enumerate(vals):
+#         jobs.append(sweep_key(dict(FIDUCIAL, **{col: val})))
+# jobs = list(dict.fromkeys(jobs))                        # dedupe, keep order
 
-for key in tqdm(jobs):
-    if key in sweep_results:
-        continue
-    pdict = make_perturber_dict(**dict(zip(SWEEP, key)), **PERT_KW)   # by name: SWEEP order != arg order
-    out = tse.gen_perturbed_stream('gd1', pdict, fname=None,
-                                   save=False, outdir=None, **GEN_KW)
+# for key in tqdm(jobs):
+#     if key in sweep_results:
+#         continue
+#     pdict = make_perturber_dict(**dict(zip(SWEEP, key)), **PERT_KW)   # by name: SWEEP order != arg order
+#     out = tse.gen_perturbed_stream('gd1', pdict, fname=None,
+#                                    save=False, outdir=None, **GEN_KW)
     
-    ### we'll do this later. 
-    # ssc_tab, _, _ = inputs.inputs_galactocentric(out['stars_w'], out['prog_w'], Glim=None,
-    #                                              stream_frame=gc.GD1Koposov10)
-    sweep_results[key] = {
-        # 'phi1': np.asarray(ssc_tab['phi1']),
-        # 'v_gsr': np.asarray(ssc_tab['v_gsr']),
-        # 'pm_phi1':np.asarray(ssc_tab['pm_phi1']),
-        'phi1_pert': out['ssc_pert'].phi1.to(u.degree).value,
-        'stars_w': out['stars_w'],   # just taking all of the information. 
-        'prog_w': out['prog_w']   # just taking all of the information. 
-    }
+#     ### we'll do this later. 
+#     # ssc_tab, _, _ = inputs.inputs_galactocentric(out['stars_w'], out['prog_w'], Glim=None,
+#     #                                              stream_frame=gc.GD1Koposov10)
+#     sweep_results[key] = {
+#         # 'phi1': np.asarray(ssc_tab['phi1']),
+#         # 'v_gsr': np.asarray(ssc_tab['v_gsr']),
+#         # 'pm_phi1':np.asarray(ssc_tab['pm_phi1']),
+#         'phi1_pert': out['ssc_pert'].phi1.to(u.degree).value,
+#         'stars_w': out['stars_w'],   # just taking all of the information. 
+#         'prog_w': out['prog_w']   # just taking all of the information. 
+#     }
 
-print("done looping; saving results...")
-with open('sweep', 'wb') as handle:
-    pickle.dump(sweep_results, handle, protocol=pickle.HIGHEST_PROTOCOL)
+# print("done looping; saving results...")
+# with open('sweep', 'wb') as handle:
+#     pickle.dump(sweep_results, handle, protocol=pickle.HIGHEST_PROTOCOL)
 
-# with open('sweep', 'rb') as handle:
-#     sweep_results = {normalize_key(k): v for k, v in pickle.load(handle).items()}
+with open('sweep', 'rb') as handle:
+    sweep_results = {normalize_key(k): v for k, v in pickle.load(handle).items()}
 # %%
-def make_grid_dict(ssc_table, phi1_range=None, 
-                   phys_width_max = 1, # kpc
-                   n_points=100, grid_keys=filter.GRID_KEYS):
-    """
-    assemble the grid to search based on a
-    straight stream coordinates table that includes
-    distance.
-    
-    if phi1_lo and phi1_hi are left as none then the 
-    locations to search are based on the length of the 
-    stream in phi1.
-    the steps in location are every 1% of the stream length. 
 
-    the maximum width of the signal is based on a physical scale
-    phys_width_max (default 1 kpc). 
-
-    """
-
-    lo, hi = np.quantile(ssc_table['phi1'], [0.05,0.95])
-    stream_length = hi-lo
-    if stream_length>200:
-        lo, hi=-100,100
-        stream_length=hi-lo
-
-
-    if phi1_range is not None: # edit lo, hi if the user supplies them. 
-        lo, hi = phi1_range
-
-
-    wmin = stream_length / 2000 #<-- idk
-
-    width_max_physical = phys_width_max
-    dist_avg = np.mean(ssc_table['distance']) 
-    maxwidth_angle = width_max_physical / dist_avg * u.radian.to(u.degree)
-    wmax = maxwidth_angle# stream_length / 20
-    w_grid = np.geomspace(wmin, wmax, n_points) # this basically makes sense for GD1; trying to keep it proportional for the stubbier streams. 
-
-
-    d_phi1 = stream_length/100
-    lo+=wmax
-    hi-=wmax
-    loc_grid = np.arange(lo, hi, d_phi1) # degree increments. 
-    # loc_grid = np.arange(-80, -40, d_phi1)
-
-
-    grid_dict = {
-    "l": loc_grid,
-    "w": w_grid,
-    }
-    n_sig = n_points
-
-    for key in grid_keys:
-        grid_dict['sig_'+key] = np.linspace(0.2, 3, n_sig) * filter.streamwidths_test[key]
-   
-    return grid_dict
 # %%
 # plot: each column varies one parameter, the other five held at FIDUCIAL.
 COL_LABELS = {
@@ -440,7 +386,7 @@ for j, (col, vals) in enumerate(SWEEP.items()):
 
         if run_filter:
             ##### RUN THE FILTER AND EXTRACT LIKELIHOOD PEAKS
-            grid_dict = make_grid_dict(ssc_table, phi1_range=phi1_range)
+            grid_dict = filter.make_grid_dict(ssc_table, phi1_range=phi1_range)
             filter_window_factor = 3. # filter window half-width = filter_window_factor*max(w grid)
             unc=False
 
@@ -538,7 +484,7 @@ res['phi1_pert'][0]
 ssc_table, _, _ = inputs.inputs_galactocentric(res['stars_w'], res['prog_w'], Glim=None,
                                                      stream_frame=gc.GD1Koposov10)
 
-grid_dict = make_grid_dict(ssc_table, phi1_range=(-80, -40))
+grid_dict = filter.make_grid_dict(ssc_table, phi1_range=(-80, -40))
 filter_window_factor = 3. # filter window half-width = filter_window_factor*max(w grid)
 unc=False
 
