@@ -46,7 +46,9 @@ GRID_KEYS = ['phi2', 'pm_phi1', 'pm_phi2', 'v_gsr'] # same order as nll_model_fu
 streamwidths_test = {'phi2':0.1, "pm_phi1":0.1, "pm_phi2":0.02, "v_gsr":0.5}
 
 def make_grid_dict(ssc_table, phi1_range=None, 
+                   phys_width_min = 25*u.pc.to(u.kpc),
                    phys_width_max = 1, # kpc
+                   wprior='log', #<-- 'log' or 'flat'
                    n_points=100, grid_keys=GRID_KEYS):
     """
     assemble the grid to search based on a
@@ -80,10 +82,21 @@ def make_grid_dict(ssc_table, phi1_range=None,
     dist_avg = np.mean(ssc_table['distance']) 
     maxwidth_angle = width_max_physical / dist_avg * u.radian.to(u.degree)
     wmax = maxwidth_angle# stream_length / 20
-    w_grid = np.geomspace(wmin, wmax, n_points) # this basically makes sense for GD1; trying to keep it proportional for the stubbier streams. 
 
+    wmin_physical = phys_width_min # 5*u.pc.to(u.kpc)
+    wmin_angle = wmin_physical / dist_avg * u.radian.to(u.degree)
+    wmin = wmin_angle
 
-    d_phi1 = stream_length/100
+    ######## w_grid is a log space???????????????????????
+    if wprior=='log':
+        w_grid = np.geomspace(wmin, wmax, n_points) # this basically makes sense for GD1; trying to keep it proportional for the stubbier streams. 
+    elif wprior=='flat':
+        w_grid = np.linspace(wmin, wmax, n_points) # this basically makes sense for GD1; trying to keep it proportional for the stubbier streams. 
+    else:
+        raise ValueError("wprior must be 'log' or 'flat'")
+
+    # d_phi1 = stream_length/100
+    d_phi1 = wmin #<-- ensure we actually are resolving the minimum signal width (?) 
     lo+=wmax
     hi-=wmax
     loc_grid = np.arange(lo, hi, d_phi1) # degree increments. 
@@ -1357,6 +1370,49 @@ def plot_detections(res, grid_dict, ssc, uncertainties=False, z_thresh=5., phi1_
     fig.tight_layout()
     return fig, axs, {'margs': margs, 'prof': prof, 'w_meds': w_meds, 'peaks': peaks,
                       'ghosts': ghosts, 'keys': keys, 'poly': polys}
+
+
+def monotone_run(z, il, max_steps=None, tol=0.0):
+    """
+    number of consecutive steps away from peak il over which z keeps falling,
+    on the left and on the right. z is multiplied by the peak's sign, so a sign
+    flip ends the run. an increase of up to tol (in z units) is allowed.
+    """
+    z = np.asarray(z, float)
+    zs = np.sign(z[il]) * z
+    n = len(z)
+    max_steps = n if max_steps is None else max_steps
+
+    def run(direction):
+        steps, i = 0, il
+        while steps < max_steps:
+            j = i + direction
+            if j < 0 or j >= n or not np.isfinite(zs[j]):
+                break
+            if zs[j] <= 0 or zs[j] > zs[i] + tol:   # sign flip or z goes back up
+                break
+            steps, i = steps + 1, j
+        return steps
+
+    return run(-1), run(+1)
+
+
+def rank_smooth_peaks(margs, k=3, tol=0.0, z_thresh=0.0):
+    """
+    per dimension: peaks of |z| ranked by |z| (largest first), each with its
+    left/right monotone run lengths and whether both runs reach k steps.
+    """
+    out = []
+    for mg in margs:
+        z = mg['z']
+        absz = np.nan_to_num(np.abs(z), nan=0.0)
+        ipk, _ = find_peaks(np.concatenate([[0.0], absz, [0.0]]), height=z_thresh)
+        ipk = ipk - 1
+        ipk = ipk[np.argsort(-absz[ipk])]                    # rank by |z|
+        runs = np.array([monotone_run(z, i, max_steps=None, tol=tol) for i in ipk]).reshape(-1, 2)
+        out.append(dict(peaks=ipk, z=z[ipk], n_left=runs[:, 0], n_right=runs[:, 1],
+                        smooth=np.minimum(runs[:, 0], runs[:, 1]) >= k))
+    return out
 
 
 # %%

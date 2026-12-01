@@ -1167,7 +1167,8 @@ def straighten_stream_orbit_interp_agama(
 #------------------------------------------------------------#
 def gen_unperturbed_stream(orbit, fname, Nstars=10000,
                            outdir=PERTURBED_STREAMS_DIR,
-                           mass_loss=True, tdis_gyr=0.1):
+                           mass_loss=True, tdis_gyr=0.1,
+                           seed=None):
     """
     the null stream for an orbit (massless subhalo), saved as its ssc dict.
     mass_loss, tdis_gyr (GYR) as in gen_perturbed_stream; they have to match the perturbed
@@ -1243,7 +1244,8 @@ def gen_unperturbed_stream(orbit, fname, Nstars=10000,
 def gen_perturbed_stream(orbit, perturber_dict, fname, Nstars=4000,
                          save=True,
                            outdir=PERTURBED_STREAMS_DIR,
-                           mass_loss=True, tdis_gyr=0.1
+                           mass_loss=True, tdis_gyr=0.1,
+                           seed=None
                            ):
     """
     perturbed stream for one impact, saved to outdir+fname as a dict:
@@ -1281,7 +1283,7 @@ def gen_perturbed_stream(orbit, perturber_dict, fname, Nstars=4000,
                 time_perturber, orbit_perturber, 
                 ic_stream, pert_location_today, pert_location_flyby,
                 xv_snaps, xv_snaps_perturbed) = create_stream(
-        create_ic_method=create_ic_chen25, seed=0,
+        create_ic_method=create_ic_chen25, seed=seed if seed is not None else 0,
         time_total=time_total, num_particles=num_particles, 
         pot_host=pot, posvel_sat=prog_w0, mass_sat=prog_mass,
         update_prog_orbit=True,

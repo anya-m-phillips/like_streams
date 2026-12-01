@@ -38,7 +38,122 @@ from astropy.table import Table
 from scipy.stats import qmc
 
 import pickle
+# %%
+def run_fp_experiment(ndraws=15): #<-- only works for gd1 orbits for now, idk. 
+    orbit='gd1'
 
+    perturber_dict = {
+        "mass":5e1,
+        "scaleRadius":0.5,
+        "truncationRadius":0.5,
+        "b":1000000000000, # unprofessional.
+        "v": 10000000000, # unprofessional.
+        "t_impact":0.05 / tse.timeUnitGyr,
+        'phi1_today':20,
+        'b_trl':np.array([0,0,1]),
+        'v_trl':np.array([1/np.sqrt(2),1/np.sqrt(2),0]),
+        'ramp_frac':0.1 # idk
+    }
+
+    print("generating well-sampled unperturbed steram")
+    pert_dict_out = tse.gen_perturbed_stream(orbit,
+                                            perturber_dict,
+                                            fname=None,
+                                            Nstars=100000, #<-- since I'm submitting as an array, idrc about making this a little slow...
+                                            save=False, outdir=None,
+                                            # outdir=OUTDIR+'%s/'%orbit,
+                                            mass_loss=True, tdis_gyr=0.1
+                                            )
+
+    rng = np.random.default_rng(42)
+
+    stars_w, prog_w = pert_dict_out['stars_w'], pert_dict_out['prog_w'] #<-- eventually this will be something that I just get from Lucas. 
+    pot_total = None
+    prog_mass = 1.12e5
+
+    print("running the filter over %i draws"%ndraws)
+    all_results = []
+    all_gds = []
+    all_margs = []
+    all_wmeds = []
+    all_profs = []
+    for j in range(ndraws):
+        stars_w_sub = rng.choice(stars_w, size=10000, replace=False, axis=0)
+        ssc_table, streamframe, track = inputs.inputs_galactocentric(stars_w_sub, prog_w, 
+                                                                    potential=pot_total, 
+                                                                    distance=None, #kpc
+                                                                    stream_frame=gc.GD1Koposov10,
+                                                                    subtract_orbit=True,
+                                                                    Glim=99, m_pop=prog_mass) 
+
+        phi1_range = (-100, -50)
+        grid_dict = grid_dict = filter.make_grid_dict(ssc_table, 
+                                                    phi1_range=phi1_range,
+                                                    phys_width_min=25*u.pc.to(u.kpc), 
+                                                    phys_width_max=1,
+                                                    wprior='log', #<-- need to figure out later whether this matters ! ! ! 
+                                                    n_points=100)
+
+        all_gds.append(grid_dict)
+
+        # filter grid search
+        unc=False
+        print("draw %i:"%j)
+        res = filter.gridsearch(grid_dict, ssc_table, uncertainties=unc,
+                                filter_window_factor=3,
+                                min_stars=15)
+        all_results.append(res)
+        margs = [filter.marginal_A(res, grid_dict, k) for k in tqdm(range(len(filter.GRID_KEYS)))] 
+        w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior='log')[0][:,0] for k in tqdm(range(len(filter.GRID_KEYS)))]
+        prof = filter.profile_best(res, grid_dict)
+
+        all_margs.append(margs)
+        all_wmeds.append(w_meds)
+        all_profs.append(prof)
+   
+    print("retrieving null thresholds in unpertrubed region. ")
+    zs_per_dim = [[],[],[],[]]
+
+
+    runs_per_dim = [[],[],[],[]]
+
+    for j in range(ndraws):
+        margs_here = all_margs[j]
+        grid_dict_here = all_gds[j]
+        pkdct = filter.rank_smooth_peaks(margs_here, k=10, tol=0.1)
+
+        for kk in range(4):
+            dim=kk
+            selection = grid_dict_here['l']<=-55
+            zs_per_dim[dim]+=list(margs_here[dim]['z'][selection])
+
+
+            ### ALSO WANT THE DISTRIBUTION OF PEAK 'k' values. 
+            nleft, nright = pkdct[dim]['n_left'], pkdct[dim]['n_right']
+            ipks = pkdct[dim]['peaks']
+            ls = grid_dict_here['l'][ipks]
+            sel = ls<=-55
+            runs_per_dim[dim]+=list(nleft[sel])
+            runs_per_dim[dim]+=list(nright[sel])
+
+    zthresh99s = []
+    for k, zs in enumerate(zs_per_dim):
+        z99 = np.quantile(np.abs(zs), 0.99)
+        zthresh99s.append(z99)
+
+
+    run99s = []
+    for k, runs in enumerate(runs_per_dim):
+        run99 = np.quantile(runs, 0.99)
+        run99s.append(run99)
+
+
+    return zthresh99s, run99s
+# %%
+#---------------------------------------------------#
+#   RUN FALSE POSITIVES EXPERIMENT                  #
+#---------------------------------------------------#
+zthresh99s, run99s = run_fp_experiment(ndraws=5) # idk. 
 
 # %%
 prog_tab = Table.read(repo_path+'/data/FINAL_ics_nolmc.csv') #<-- TODO: get this but actual conditions with LMC from vedant. 
@@ -355,13 +470,13 @@ labels=[r'$\phi_2~[\degree]$',
         r'$\mu_{\phi_1}~[\rm mas~yr^{-1}]$', 
         r'$\mu_{\phi_2}~[\rm mas~yr^{-1}]$', 
         r'$v_{\rm GSR}$ [km/s]']
-dim = 3 #<-- v_gsrk
+dim = 3 #<-- v_gsr
 
 phi1_range = (-80, -40)
 
 ylims = [0,2,2,6]
 
-run_filter=False
+run_filter=True
 
 for j, (col, vals) in enumerate(SWEEP.items()):
     name, fmt = COL_LABELS[col]
@@ -396,16 +511,20 @@ for j, (col, vals) in enumerate(SWEEP.items()):
                                     min_stars=15)
             # marginalized A values
             margs = [filter.marginal_A(res, grid_dict, k) for k in tqdm(range(len(filter.GRID_KEYS)))] 
-            w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior='flat')[0][:,0] for k in tqdm(range(len(filter.GRID_KEYS)))]
+            w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior='log')[0][:,0] for k in tqdm(range(len(filter.GRID_KEYS)))]
             prof = filter.profile_best(res, grid_dict)
 
-            z_thresh = 6
-            peaks = filter.find_z_peaks(margs, z_thresh=z_thresh) # finds peaks in the amplitude (in units of its uncertainty) along the stream
+            # z_thresh = 6
+            # peaks = filter.find_z_peaks(margs, z_thresh=z_thresh) # finds peaks in the amplitude (in units of its uncertainty) along the stream
 
+            peaks = filter.rank_smooth_peaks(margs, k=10, tol=0.1) #<-- idk exactly
+            allpeaks = [peaks[d]['peaks'] for d in range(4)]
+            ipks = peaks[dim]['peaks']
 
-            ipks = peaks[dim]
-            ghosts = filter.ghost_flags(margs, grid_dict, res, peaks,
-                                        rerun=True, ssc=ssc_table, uncertainties=unc)
+            ghosts = filter.ghost_flags(margs, grid_dict, res, allpeaks,
+                                        rerun=True, ssc=ssc_table, uncertainties=unc,
+                                        w_prior='log'
+                                        )
             ghost_flags = ghosts[dim]['flag']
 
 
@@ -417,17 +536,15 @@ for j, (col, vals) in enumerate(SWEEP.items()):
                 zmax_idx =0 
 
 
-            ### picking the minimum-offset peak to the true perturbation location...
-            # if len(ipks)>1:
-            #     lpks = grid_dict['l'][ipks]
-            #     offsets = lpks - indict['phi1_pert'][0]
+            ### not only do i not want to show ghost peaks, 
+            #   i also do not want to show things that are below the 
+            #   null/false-alarm threshold. 
+            false_alarm = zs[~ghost_flags]<zthresh99s[dim]
 
-            #     min_ipk_idx = np.argmin(offsets)
-
-            # else:
-            #     min_ipk_idx=0
 
             for kk, ipk in enumerate(ipks[~ghost_flags]):
+                if false_alarm[kk]:
+                    continue
                 # isghost = ghost_flags[kk]
                 # if isghost:
                 #     continue

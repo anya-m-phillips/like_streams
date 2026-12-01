@@ -54,12 +54,12 @@ orbit='gd1'
 
 #  example of good perturbation that i generate
 perturber_dict = {
-    "mass":5e6,
+    "mass":5e5,
     # "mass":1e7,
-    "scaleRadius":1,
-    "truncationRadius":0.1,
-    "b":0,
-    "v": 150,
+    "scaleRadius":0.5,
+    "truncationRadius":0.05,
+    "b":0, #1000000,
+    "v": 100,
     "t_impact":0.25 / tse.timeUnitGyr,
     'phi1_today':20,
     # "phi1_today":6,
@@ -182,16 +182,27 @@ if stream_length>200:
     stream_length=hi-lo
 
 
-# lo, hi = -70, -20
+# lo, hi = -80, -40
+
+
 
 n_points = 100
-wmin = stream_length / 2000
+# wmin = stream_length / 2000
 
 width_max_physical = 1. # kpc
 dist_avg = np.mean(ssc_table['distance']) 
 maxwidth_angle = width_max_physical / dist_avg * u.radian.to(u.degree)
 wmax = maxwidth_angle# stream_length / 20
-print(wmax)
+
+wmin_physical = 25*u.pc.to(u.kpc)
+wmin_angle = wmin_physical / dist_avg * u.radian.to(u.degree)
+wmin = wmin_angle
+# wmin=stream_length / 2000
+print(wmin, wmax)
+
+
+
+
 w_grid = np.geomspace(wmin, wmax, n_points) # this basically makes sense for GD1; trying to keep it proportional for the stubbier streams. 
 
 filter_window_factor = 3. # filter window half-width = filter_window_factor*max(w grid)
@@ -199,8 +210,9 @@ filter_window_factor = 3. # filter window half-width = filter_window_factor*max(
 d_phi1 = stream_length/100
 lo+=wmax
 hi-=wmax
-loc_grid = np.arange(lo, hi, d_phi1) # degree increments. 
-
+# loc_grid = np.arange(lo, hi, d_phi1) # degree increments. 
+loc_grid = np.arange(lo, hi, wmin)
+print(len(loc_grid))
 
 # perturbation locations and widths:
 grid_dict = {
@@ -213,7 +225,7 @@ n_sig = n_points
 for key in filter.GRID_KEYS:
     grid_dict['sig_'+key] = np.linspace(0.2, 3, n_sig) * filter.streamwidths_test[key]
 
-unc=True #<-- whether to use errors and place precision constraints. 
+unc=False #<-- whether to use errors and place precision constraints. 
 
 
 # %%
@@ -229,8 +241,10 @@ res = filter.gridsearch(grid_dict, ssc_table[additional_clips],
 #   lnL_null is the same but fixing the amplitude to zero, i.e., in each window what's the maximum likelihood you can have fitting just a straight line through the data with no wiggle
 # %%
 ### compute median/quantile values of the marginal likelihoods of amplitudes in each dimension:
+
 margs = [filter.marginal_A(res, grid_dict, k) for k in tqdm(range(len(filter.GRID_KEYS)))] 
-# to get margs['z'] (or the detection statistic) we've inverted a standard gaussian CDF at P_+
+w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior='flat')[0][:,0] for k in tqdm(range(len(filter.GRID_KEYS)))]
+prof = filter.profile_best(res, grid_dict)
 # %%
 # detections: local maxima of |z(l)| that reach z_thresh -- 
 z_thresh = 0
@@ -243,7 +257,7 @@ ghosts = filter.ghost_flags(margs, grid_dict, res, peaks,
 show_ghosts = True # True: ghost-flagged peaks in light coral. False: hide them.
 
 # make diagnostic figure.
-fig, axs, _ = filter.plot_detections(res, grid_dict, ssc_table[additional_clips], 
+fig, axs, _ = filter.plot_detections(res, grid_dict, ssc_table, 
                                      uncertainties=unc,
                                 z_thresh=z_thresh, phi1_true=None,#phi1_true,
                                 # subtract_poly=False, poly_deg=5,
@@ -263,12 +277,6 @@ axs[0,2].set_title(r"Noised, $G<22, ~\rm Via~\sigma_{\rm RV}<5\rm km/s$", fontsi
 #     for ax in row:
 #         ax.set_xlim(lo, hi)
         # ax.set_xlim(-10,8)
-# %%
-
-# %%
-
-# %%
-
 # %%
 # shapes of p(w | l) at each z peak, one panel per dimension, with A and sig marginalised
 # out (the same (w, sig) weights as p(A | l), summed over sig). each curve is the
