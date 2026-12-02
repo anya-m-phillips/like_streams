@@ -312,6 +312,20 @@ def nll_model_full(ssc, params,
 
 
 
+def _check_keys(keys):
+    """keys (None = all of GRID_KEYS) as a list of GRID_KEYS names, validated."""
+    keys = list(GRID_KEYS) if keys is None else list(keys)
+    bad = [kk for kk in keys if kk not in GRID_KEYS]
+    if bad or not keys or len(set(keys)) != len(keys):
+        raise ValueError("keys must be a non-empty list of distinct GRID_KEYS %s, got %s"
+                         % (list(GRID_KEYS), keys))
+    return keys
+
+def _res_keys(res):
+    """the dimensions a gridsearch output covers, in the order of its last axis.
+    outputs made before gridsearch took keys have all of GRID_KEYS."""
+    return list(res.get('keys', GRID_KEYS))
+
 def _sig_grid(grid_dict, key):
     """
     the intrinsic stream width grid for dimension key, grid_dict['sig_'+key].
@@ -328,12 +342,12 @@ def _sig_grid(grid_dict, key):
 #   'good' {key: obs_limit mask} if uncertainties, else all True
 _worker = {}
 
-def _init_worker(ssc, uncertainties=False, precision_limits=None):
+def _init_worker(ssc, uncertainties=False, precision_limits=None, keys=None):
     global _worker
     pls = {} if precision_limits is None else precision_limits
     x = np.asarray(ssc['phi1_noised'] if uncertainties else ssc['phi1'], dtype=float)
     _worker = {'x': x, 'data': {}, 'err': {}, 'good': {}}
-    for key in GRID_KEYS:
+    for key in _check_keys(keys):
         if uncertainties:
             _worker['data'][key] = np.asarray(ssc[key+"_noised"], dtype=float)
             _worker['err'][key] = np.asarray(ssc[key+"_err"], dtype=float)
@@ -379,18 +393,18 @@ def _closed_form_one_loc(args):
     only on w and 1/s2 only on sig, so each w-dependent sum is one
     (n_w, n_star) x (n_star, n_sig) matrix product (4 of them now, 2 before).
 
-    returns a dict of CF_NAMES arrays, each (n_w, n_sig_max, 4). NaN where the
+    returns a dict of CF_NAMES arrays, each (n_w, n_sig_max, len(keys)). NaN where the
     window has fewer than min_stars stars in that dimension, or past the end of a
     shorter sig grid. lnL_null and lnL_marg's F_nn term don't depend on w; lnL_null
     is repeated along that axis.
     """
-    l, w_grid, sig_grids, window_width, min_stars = args
+    l, w_grid, sig_grids, window_width, min_stars, keys = args
     n_sig_max = max(len(g) for g in sig_grids)
-    out = {name: np.full((len(w_grid), n_sig_max, len(GRID_KEYS)), np.nan) for name in CF_NAMES}
+    out = {name: np.full((len(w_grid), n_sig_max, len(keys)), np.nan) for name in CF_NAMES}
 
     x = _worker['x']
     window = (x < (l + window_width)) & (x > (l - window_width))
-    for k, key in enumerate(GRID_KEYS):
+    for k, key in enumerate(keys):
         use = window & _worker['good'][key]
         if np.sum(use) < min_stars:
             continue
@@ -445,17 +459,24 @@ def _closed_form_one_loc(args):
 
 def gridsearch(grid_dict, ssc, uncertainties=False, n_proc=1,
                filter_window_factor=2., precision_limits=None, min_stars=5,
-               progress=True):
+               progress=True, keys=None):
     """
     grid search over (l, w, sig) with the amplitude A and a linear baseline
     m*(x - l) + b in each dimension fit in closed form (see _closed_form_one_loc).
     no amplitude grid needed, and no window median subtracted: b is the baseline.
 
+    keys: which dimensions to search, a list of GRID_KEYS names, e.g.
+    ['phi2', 'pm_phi1', 'pm_phi2'] when there are no radial velocities. None = all
+    of GRID_KEYS. ssc only needs the columns of these dimensions. the list is stored
+    as res['keys'], and everything downstream (marginal_A, marginal_quantiles,
+    profile_best, ghost_flags, plot_detections, ...) reads it from there: a
+    dimension index k anywhere downstream means res['keys'][k].
+
     returns a dict of per-dimension arrays, each of shape
 
-        (len(l), len(w), n_sig_max, 4)
+        (len(l), len(w), n_sig_max, len(keys))
 
-    last axis in the order phi2, pm_phi1, pm_phi2, v_gsr (GRID_KEYS):
+    last axis in the order of keys (default GRID_KEYS: phi2, pm_phi1, pm_phi2, v_gsr):
         'A_hat'    best-fit amplitude (jointly with m, b)
         'sig_A'    its uncertainty with m and b marginalised out, exact for a
                    gaussian likelihood (1/sqrt(Suu_eff))
@@ -503,27 +524,30 @@ def gridsearch(grid_dict, ssc, uncertainties=False, n_proc=1,
 
     progress: show a tqdm progress bar over the location grid.
     """
+    keys = _check_keys(keys)
     loc_grid = np.asarray(grid_dict['l'])
     w_grid = np.asarray(grid_dict['w'], dtype=float)
-    sig_grids = [_sig_grid(grid_dict, key).astype(float) for key in GRID_KEYS]
+    sig_grids = [_sig_grid(grid_dict, key).astype(float) for key in keys]
 
     if not np.isscalar(filter_window_factor) or not filter_window_factor > 0:
         raise ValueError("filter_window_factor must be a positive number, got %r"
                          % (filter_window_factor,))
     window_width = float(filter_window_factor)*np.max(w_grid)
 
-    tasks = [(l, w_grid, sig_grids, window_width, min_stars) for l in loc_grid]
+    tasks = [(l, w_grid, sig_grids, window_width, min_stars, keys) for l in loc_grid]
 
     if n_proc <= 1:
-        _init_worker(ssc, uncertainties, precision_limits)
+        _init_worker(ssc, uncertainties, precision_limits, keys)
         results = [_closed_form_one_loc(t) for t in tqdm(tasks, disable=not progress)]
     else:
-        with mp.Pool(n_proc, initializer=_init_worker, initargs=(ssc, uncertainties, precision_limits)) as pool:
+        with mp.Pool(n_proc, initializer=_init_worker,
+                     initargs=(ssc, uncertainties, precision_limits, keys)) as pool:
             results = list(tqdm(pool.imap(_closed_form_one_loc, tasks), total=len(tasks),
                                 disable=not progress))
 
-    out = {name: np.array([r[name] for r in results]) for name in CF_NAMES} # each (n_l, n_w, n_sig_max, 4)
+    out = {name: np.array([r[name] for r in results]) for name in CF_NAMES} # each (n_l, n_w, n_sig_max, n_keys)
     out['window_width'] = window_width # the filter window half-width used (deg)
+    out['keys'] = keys # the dimension along the last axis
     return out
 
 def fit_baseline(ssc, key, l, w, A, sig, window_width,
@@ -727,7 +751,7 @@ def marginal_quantiles(res, grid_dict, k, keep='w', q=(0.05, 0.5, 0.95), w_prior
     """
     if keep == 'A':
         raise ValueError("p(A | l) is a gaussian mixture now, use marginal_A")
-    key = GRID_KEYS[k]
+    key = _res_keys(res)[k]
     sig_grid = _sig_grid(grid_dict, key)
     W = np.exp(mixture_weights(res, grid_dict, k, w_prior=w_prior)[:, :, :len(sig_grid)])
     p = {'w': np.sum(W, axis=2), 'sig': np.sum(W, axis=1)}[keep]
@@ -741,7 +765,7 @@ def profile_best(res, grid_dict):
     profile over (w, sig) at every l, separately per dimension. A, m and b are
     already profiled: they're A_hat, m_hat, b_hat at each (w, sig).
 
-    returns a dict of (n_l, 4) arrays:
+    returns a dict of (n_l, len(res['keys'])) arrays:
         'w', 'sig', 'A', 'sig_A', 'm', 'b'  at the (w, sig) that maximise lnL_max
         'dll'  max_(w,sig) lnL_max - max_sig lnL_null: a likelihood ratio of wiggle +
                line against line alone, each getting its own best sig
@@ -751,7 +775,7 @@ def profile_best(res, grid_dict):
     n_l, n_w, n_s, n_k = res['lnL_max'].shape
     out = {name: np.full((n_l, n_k), np.nan) for name in ('w', 'sig', 'A', 'sig_A', 'm', 'b', 'dll', 'z_profile')}
     w_grid = np.asarray(grid_dict['w'])
-    for k, key in enumerate(GRID_KEYS):
+    for k, key in enumerate(_res_keys(res)):
         sig_grid = _sig_grid(grid_dict, key)
         lnL = res['lnL_max'][..., k].reshape(n_l, -1)
         ok = np.any(np.isfinite(lnL), axis=1)
@@ -789,9 +813,11 @@ def _fit_wiggle_line(x, y, err, good, l, w, sig, window_width, min_stars=5):
 
 def clean(ssc, grid_dict, z_thresh=5., max_iter=20, n_refit=5, refit_lw=True, dl_refit=3.,
           uncertainties=False, filter_window_factor=2., precision_limits=None,
-          min_stars=5, w_prior='flat', n_proc=1, verbose=True):
+          min_stars=5, w_prior='flat', n_proc=1, verbose=True, keys=None):
     """
-    iterative subtraction ("CLEAN") of detected wiggles, separately in each dimension.
+    iterative subtraction ("CLEAN") of detected wiggles, separately in each dimension
+    (keys: which dimensions, as for gridsearch; None = all of GRID_KEYS. the per-
+    dimension lists below are in this order).
     each round:
       1. run gridsearch + marginal_A on the current residual, and find the l with the
          highest |z| in each dimension that's still active.
@@ -841,7 +867,7 @@ def clean(ssc, grid_dict, z_thresh=5., max_iter=20, n_refit=5, refit_lw=True, dl
     marginal_A. z_thresh is a per-l threshold, same caveats as in the script.
 
     returns a dict:
-        'detections'  list over GRID_KEYS of lists of dicts, one per wiggle, in the
+        'detections'  list over keys of lists of dicts, one per wiggle, in the
                       order found: 'round', 'z' (marginal z when it was found),
                       'z_profile', 'l_found', 'w_found', 'A_found' (the profile values
                       when found), and after the final refit 'l', 'w', 'sig', 'A',
@@ -858,12 +884,13 @@ def clean(ssc, grid_dict, z_thresh=5., max_iter=20, n_refit=5, refit_lw=True, dl
                       each active dimension that round, with 'done' / 'repeat' notes
         'window_width', 'n_rounds'
     """
+    keys = _check_keys(keys)
     pls = {} if precision_limits is None else precision_limits
     xcol = 'phi1_noised' if uncertainties else 'phi1'
     x = np.asarray(ssc[xcol], dtype=float)
-    dcol = {key: key+"_noised" if uncertainties else key for key in GRID_KEYS}
+    dcol = {key: key+"_noised" if uncertainties else key for key in keys}
     y0, err, good = {}, {}, {}
-    for key in GRID_KEYS:
+    for key in keys:
         y0[key] = np.asarray(ssc[dcol[key]], dtype=float)
         if uncertainties:
             err[key] = np.asarray(ssc[key+"_err"], dtype=float)
@@ -874,16 +901,16 @@ def clean(ssc, grid_dict, z_thresh=5., max_iter=20, n_refit=5, refit_lw=True, dl
 
     # the residual table that gridsearch sees each round
     resid = {xcol: x}
-    for key in GRID_KEYS:
+    for key in keys:
         resid[dcol[key]] = y0[key].copy()
         if uncertainties:
             resid[key+"_err"] = err[key]
 
     window_width = float(filter_window_factor) * np.max(np.asarray(grid_dict['w'], dtype=float))
     l_grid = np.asarray(grid_dict['l'])
-    comps = [[] for _ in GRID_KEYS]          # per dimension: dicts with l, w, sig, u, A, ...
-    done = [False] * len(GRID_KEYS)
-    final_margs = [None] * len(GRID_KEYS)
+    comps = [[] for _ in keys]          # per dimension: dicts with l, w, sig, u, A, ...
+    done = [False] * len(keys)
+    final_margs = [None] * len(keys)
     history = []
 
     def best_lw_near(k, y, l0):
@@ -891,10 +918,11 @@ def clean(ssc, grid_dict, z_thresh=5., max_iter=20, n_refit=5, refit_lw=True, dl
         minus the other wiggles), with l within dl_refit of l0. None if no usable l."""
         near = l_grid[np.abs(l_grid - l0) <= dl_refit + 1e-9]
         tab = dict(resid)
-        tab[dcol[GRID_KEYS[k]]] = y
+        tab[dcol[keys[k]]] = y
         r = gridsearch({**grid_dict, 'l': near}, tab, uncertainties=uncertainties,
                        filter_window_factor=filter_window_factor,
-                       precision_limits=precision_limits, min_stars=min_stars, progress=False)
+                       precision_limits=precision_limits, min_stars=min_stars, progress=False,
+                       keys=keys)
         p = profile_best(r, {**grid_dict, 'l': near})
         if not np.any(np.isfinite(p['dll'][:, k])):
             return None
@@ -905,10 +933,10 @@ def clean(ssc, grid_dict, z_thresh=5., max_iter=20, n_refit=5, refit_lw=True, dl
         res = gridsearch(grid_dict, resid, uncertainties=uncertainties, n_proc=n_proc,
                          filter_window_factor=filter_window_factor,
                          precision_limits=precision_limits, min_stars=min_stars,
-                         progress=False)
+                         progress=False, keys=keys)
         prof = profile_best(res, grid_dict)
         hist = {}
-        for k, key in enumerate(GRID_KEYS):
+        for k, key in enumerate(keys):
             if done[k]:
                 continue
             mg = marginal_A(res, grid_dict, k, w_prior=w_prior)
@@ -968,7 +996,8 @@ def clean(ssc, grid_dict, z_thresh=5., max_iter=20, n_refit=5, refit_lw=True, dl
 
     detections = [[{n: v for n, v in c.items() if n != 'u'} for c in cs] for cs in comps]
     return {'detections': detections, 'resid': resid, 'res': res, 'margs': final_margs,
-            'history': history, 'window_width': window_width, 'n_rounds': len(history)}
+            'history': history, 'window_width': window_width, 'n_rounds': len(history),
+            'keys': keys}
 
 
 YLABELS = {'phi2': r'$\phi_2$ [deg]', 'pm_phi1': r'$\mu_{\phi_1}$ [mas/yr]',
@@ -982,8 +1011,9 @@ def find_z_peaks(margs, z_thresh=5.):
     """
     detections: the local maxima of |z(l)| that reach z_thresh, in each dimension.
 
-    margs: list of marginal_A outputs, one per dimension (GRID_KEYS order).
-    returns a list of index arrays into the l grid, one per dimension.
+    margs: list of marginal_A outputs, one per dimension (in res['keys'] order, i.e.
+    whatever dimensions the gridsearch covered).
+    returns a list of index arrays into the l grid, one per dimension, same order.
 
     |z| is padded with a zero at each end so a peak on the first or last l still counts
     (find_peaks never returns an endpoint). NaN z (no usable window) counts as 0.
@@ -1063,7 +1093,7 @@ def ghost_flags(margs, grid_dict, res, peaks, w_prior='flat', edge_frac=0.05,
         filter_window_factor instead, so the window grows with max(w).
     verbose: print each peak's class.
 
-    returns a list (one per dimension, GRID_KEYS order) of dicts of arrays aligned with
+    returns a list (one per dimension, res['keys'] order) of dicts of arrays aligned with
     peaks[k]:
         'il'          index into the l grid (= peaks[k])
         'l', 'z'      the peak's l and z
@@ -1078,6 +1108,10 @@ def ghost_flags(margs, grid_dict, res, peaks, w_prior='flat', edge_frac=0.05,
     """
     if edge_test not in ('mode', 'mass'):
         raise ValueError("edge_test must be 'mode' or 'mass', got %r" % (edge_test,))
+    keys = _res_keys(res)
+    if not (len(margs) == len(peaks) == len(keys)):
+        raise ValueError("margs (%i) and peaks (%i) need one entry per searched dimension %s"
+                         % (len(margs), len(peaks), keys))
     l_grid = np.asarray(grid_dict['l'], dtype=float)
     w_grid = np.asarray(grid_dict['w'], dtype=float)
     w_max = np.max(w_grid)
@@ -1091,7 +1125,7 @@ def ghost_flags(margs, grid_dict, res, peaks, w_prior='flat', edge_frac=0.05,
         return p_edge, (mode_at_edge if edge_test == 'mode' else p_edge >= p_edge_thresh)
 
     out = []
-    for k in range(len(GRID_KEYS)):
+    for k in range(len(keys)):
         ipk = np.asarray(peaks[k], dtype=int)
         n = len(ipk)
         q_w, p_w = marginal_quantiles(res, grid_dict, k, keep='w', q=(0.5,), w_prior=w_prior)
@@ -1129,7 +1163,7 @@ def ghost_flags(margs, grid_dict, res, peaks, w_prior='flat', edge_frac=0.05,
         factor = window_width / (np.max(w_new) if rerun_fixed_window else w_max)
         res_new = gridsearch(grid_new, ssc, uncertainties=uncertainties, n_proc=n_proc,
                              filter_window_factor=factor, precision_limits=precision_limits,
-                             min_stars=min_stars, progress=verbose)
+                             min_stars=min_stars, progress=verbose, keys=keys)
         for k, g in enumerate(out):
             amb = np.where(g['class'] == 'ambiguous')[0]
             if not len(amb):
@@ -1151,7 +1185,7 @@ def ghost_flags(margs, grid_dict, res, peaks, w_prior='flat', edge_frac=0.05,
         for k, g in enumerate(out):
             for i in range(len(g['il'])):
                 line = ("%-8s l = %6.1f: z = %+6.2f, p_edge = %.2f, w_med = %.2f -> %s"
-                        % (GRID_KEYS[k], g['l'][i], g['z'][i], g['p_edge'][i], g['w_med'][i], g['class'][i]))
+                        % (keys[k], g['l'][i], g['z'][i], g['p_edge'][i], g['w_med'][i], g['class'][i]))
                 if g['parent'][i] >= 0:
                     line += " (parent at l = %.1f)" % l_grid[g['parent'][i]]
                 if np.isfinite(g['p_edge_rerun'][i]):
@@ -1178,7 +1212,7 @@ def plot_detections(res, grid_dict, ssc, uncertainties=False, z_thresh=5., phi1_
                 profile's best sig)
 
     res, grid_dict, ssc: the gridsearch output, its grid, and the table it was run on.
-        ssc needs the noiseless columns ('phi1' and GRID_KEYS) for the left column.
+        ssc needs the noiseless columns ('phi1' and the plotted keys) for the left column.
     uncertainties: as passed to gridsearch. True plots the <key>_noised columns against
         phi1_noised in the right column, with stars failing obs_limit in light grey.
         False plots the noiseless columns, all black (so the right column is the left
@@ -1201,8 +1235,10 @@ def plot_detections(res, grid_dict, ssc, uncertainties=False, z_thresh=5., phi1_
     ghosts: optional ghost_flags output for these peaks. flagged peaks are drawn in
         light coral (dots and wiggles) instead of green, or left out entirely if
         show_ghosts=False. None flags nothing.
-    keys: which dimensions to plot, as a list of GRID_KEYS names (e.g. ['phi2', 'v_gsr'])
-        or their indices into GRID_KEYS, one row each in the order given. None plots all.
+    keys: which dimensions to plot, as a list of names from res['keys'] (the dimensions
+        the gridsearch covered, e.g. ['phi2', 'v_gsr']) or their indices into
+        res['keys'], one row each in the order given. None plots all of res['keys'].
+        margs, w_meds, peaks and ghosts, if given, are lists in res['keys'] order.
     keep_peaks: which peaks to draw, as a dict {key: positions into peaks[k]} (the
         "[i]" numbers in the verbose printout, i.e. 0 is the lowest-l peak). dimensions
         left out of the dict keep all their peaks; an empty list hides them all. e.g.
@@ -1213,8 +1249,8 @@ def plot_detections(res, grid_dict, ssc, uncertainties=False, z_thresh=5., phi1_
         is given). peaks hidden by keep_peaks are marked "(hidden)".
 
     returns (fig, axs, out), where axs has shape (len(keys), 3) and out is a dict with
-    'margs', 'prof', 'w_meds', 'peaks', 'ghosts', 'keys' (the plotted GRID_KEYS names)
-    and 'poly' (per dimension in GRID_KEYS order, the fitted numpy Polynomial, or None
+    'margs', 'prof', 'w_meds', 'peaks', 'ghosts', 'keys' (the plotted dimension names)
+    and 'poly' (per dimension in res['keys'] order, the fitted numpy Polynomial, or None
     if not fitted or not plotted).
     """
     if subtract_poly and prog_subtracted:
@@ -1222,7 +1258,12 @@ def plot_detections(res, grid_dict, ssc, uncertainties=False, z_thresh=5., phi1_
                          "(prog_subtracted=True). set subtract_poly=False, or use the "
                          "un-straightened stream.")
     unc = uncertainties
-    nk = len(GRID_KEYS)
+    rkeys = _res_keys(res)
+    nk = len(rkeys)
+    for name, lst in (('margs', margs), ('w_meds', w_meds), ('peaks', peaks), ('ghosts', ghosts)):
+        if lst is not None and len(lst) != nk:
+            raise ValueError("%s has %i entries, but the gridsearch covered %i dimensions %s"
+                             % (name, len(lst), nk, rkeys))
     if margs is None:
         margs = [marginal_A(res, grid_dict, k, w_prior=w_prior) for k in range(nk)]
     if prof is None:
@@ -1242,19 +1283,19 @@ def plot_detections(res, grid_dict, ssc, uncertainties=False, z_thresh=5., phi1_
 
     # which dimensions to plot
     if keys is None:
-        keys = list(GRID_KEYS)
-    keys = [GRID_KEYS[kk] if isinstance(kk, (int, np.integer)) else kk for kk in keys]
-    bad = [kk for kk in keys if kk not in GRID_KEYS]
+        keys = list(rkeys)
+    keys = [rkeys[kk] if isinstance(kk, (int, np.integer)) else kk for kk in keys]
+    bad = [kk for kk in keys if kk not in rkeys]
     if bad:
-        raise ValueError("keys %s not in GRID_KEYS %s" % (bad, list(GRID_KEYS)))
+        raise ValueError("keys %s weren't searched; the gridsearch covered %s" % (bad, rkeys))
 
     # which peaks to draw, per dimension (True = drawn)
     keep_peaks = {} if keep_peaks is None else keep_peaks
-    bad = [kk for kk in keep_peaks if kk not in GRID_KEYS]
+    bad = [kk for kk in keep_peaks if kk not in rkeys]
     if bad:
-        raise ValueError("keep_peaks keys %s not in GRID_KEYS %s" % (bad, list(GRID_KEYS)))
+        raise ValueError("keep_peaks keys %s weren't searched; the gridsearch covered %s" % (bad, rkeys))
     shown = []
-    for k, key in enumerate(GRID_KEYS):
+    for k, key in enumerate(rkeys):
         n_pk = len(peaks[k])
         mask = np.ones(n_pk, dtype=bool)
         if key in keep_peaks:
@@ -1276,7 +1317,7 @@ def plot_detections(res, grid_dict, ssc, uncertainties=False, z_thresh=5., phi1_
     nrow = len(keys)
     fig, axs = plt.subplots(nrow, 3, figsize=[18, 3*nrow], sharex=True, squeeze=False)
     for row, key in enumerate(keys):
-        k = GRID_KEYS.index(key)
+        k = rkeys.index(key)
         mg = margs[k]
         ipk, flag, show = np.asarray(peaks[k], dtype=int), flags[k], shown[k]
 

@@ -11,3 +11,8 @@ sweep
 
 # Chandra+26 impact table; this file is huge:
 /data/impacts_withlmc_full.csv 
+
+# GD-1 gaia data -- published starkman & nibauer data, vedant's rough table from DR4 day 1
+/data/gd1_membership_likelhoods.ecsv
+/data/gd1_dr3.fits
+# /data/gd1_dr4 whatever. 

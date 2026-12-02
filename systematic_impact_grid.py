@@ -87,7 +87,7 @@ def run_fp_experiment(ndraws=15): #<-- only works for gd1 orbits for now, idk.
                                                                     Glim=99, m_pop=prog_mass) 
 
         phi1_range = (-100, -50)
-        grid_dict = grid_dict = filter.make_grid_dict(ssc_table, 
+        grid_dict = filter.make_grid_dict(ssc_table, 
                                                     phi1_range=phi1_range,
                                                     phys_width_min=25*u.pc.to(u.kpc), 
                                                     phys_width_max=1,
@@ -540,7 +540,7 @@ for j, (col, vals) in enumerate(SWEEP.items()):
             #   i also do not want to show things that are below the 
             #   null/false-alarm threshold. 
             false_alarm = zs[~ghost_flags]<zthresh99s[dim]
-
+            #### COULD ALSO ADD THE SMOOTHNESS THRESHOLD HERE. 
 
             for kk, ipk in enumerate(ipks[~ghost_flags]):
                 if false_alarm[kk]:
