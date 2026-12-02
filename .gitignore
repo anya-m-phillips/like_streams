@@ -15,4 +15,6 @@ sweep
 # GD-1 gaia data -- published starkman & nibauer data, vedant's rough table from DR4 day 1
 /data/gd1_membership_likelhoods.ecsv
 /data/gd1_dr3.fits
-# /data/gd1_dr4 whatever. 
+/data/streammem_members_v2.0.1.h5
+
+/data/jarvis26_table3.fits
