@@ -34,18 +34,18 @@ The model is linear in $A, m, b$ and nonlinear in $w, l$.
 
 We'll use a Gaussian likelihood to optimize for the best parameters, requiring that in each phase space dimension we add the intrinsic stream width parameter $\sigma_{\rm stream}$. 
 
-With some algebra (can add later), we can show that for any given $(w, l, \sigma_{\rm stream})$ there exists a closed form expression for the highest-likelihood $A, m, b$ since the model is linear in those parameters (this speeds up the optimization considerably). 
+With some linear algebra (documentation in progress at `filter_memo/`; currently .gitignore-ed), we can show that for any given $(w, l, \sigma_{\rm stream})$ there exists a closed form expression for the highest-likelihood $A, m, b$ since the model is linear in those parameters (this speeds up the optimization considerably, along with the fact that a subset of the Fisher information matrix is independent of $w$ and need not be re-computed at every grid point). 
 
 
 # important scripts
 
 ## `paths.py`:
 
-dw about it, this is for anya to 
+automatically determine the local system and assign paths to things correctly 
 
 ## `tsetse.py`: 
 
-generating perturbed streams. add minimal information, offload additional documentation to another markdown
+generating perturbed streams. todo document in an additional .md
 
 
 ## `inputs.py`:
@@ -56,6 +56,8 @@ formatting inputs to filter from particle spray simulations. options to paint on
 
 2. inputs_galactocentric : good as long as you have xv for the stream and (optionally) the progenitor for straightenig purposes. various utilities for changing between galactocentric, known stream frames, fitting great circle streamframes. `stream_frame` picks the frame: `'great_circle'` (fit to the stars, as seen from Earth), `'galactocentric'` (Jake's frame, aligned with the progenitor), or any astropy stream frame. `m_pop` sets the mass of the painted stellar population.
 
+
+todo add functionality to ingest gaia membership catalogs. 
 
 ## `filter.py`:
 
@@ -89,4 +91,3 @@ galactocentric streamframe; credit Jake Nibauer.
 
 on cannon -- use the `agama` environment. on my own machine use the `ss-arm` environment 
 
-good aspect ratio for plots of streams is 8:3, otherwise square
