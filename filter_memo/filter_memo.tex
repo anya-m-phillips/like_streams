@@ -1,0 +1,643 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\Ahat}{\hat A}
+\newcommand{\sA}{\sigma_A}
+\renewcommand{\ss}{\sigma_{\rm s}}   % the stream's intrinsic width (overrides latex's \ss)
+\newcommand{\lnLmax}{\ln L_{\max}}
+\newcommand{\Seff}[1]{S^{\rm eff}_{#1}}
+\newcommand{\bth}{\boldsymbol\theta}
+\newcommand{\uperp}{u_{\perp}}
+
+\title{How the stream-wiggle filter works, with a free line:\\[2pt]
+\large closed-form fits, what gets marginalised, priors on $w$, and signal-to-noise}
+\author{notes for \code{filter.py}}
+\date{December 3, 2026}
+
+\begin{document}
+\maketitle
+
+
+\begin{abstract}
+\noindent The filter scans a stellar stream for $1/x$-shaped wiggles, the shape of a subhalo
+flyby's velocity kick, on top of a straight-line baseline. Of the model's six parameters,
+three (the wiggle's amplitude and the line's slope and intercept) enter \emph{linearly}, so
+at each trial location, wiggle width and stream width they have an exact closed-form
+best fit and an exact gaussian posterior. The other three are put on grids. This memo
+derives the closed form, then spells out what ``marginal'' means for every number the code
+reports: which parameters are integrated, which are maximised and which are held fixed. It
+also covers how the prior on the width enters (through the grid spacing \emph{and} an
+explicit weight), and how the detection statistic relates to a matched filter's
+signal-to-noise ratio. All figures are toy models made by \code{make\_figures.py} (next to
+this file), which re-implements the formulas for one dimension and checks them against
+brute force.
+\end{abstract}
+
+\tableofcontents
+\vspace{1em}
+
+%==========================================================================
+\section{The model and its parameters}
+%==========================================================================
+
+In one observable $y$ (one of $\phi_2$, $\mu_{\phi_1}$, $\mu_{\phi_2}$, $v_{\rm gsr}$) as a
+function of position along the stream $x = \phi_1$, the model is a wiggle plus a line:
+\begin{equation}
+  y(x) = A\,u(x;\,l,w) + m\,(x-l) + b,\qquad
+  u(x;\,l,w) = \frac{2w\,(x-l)}{(x-l)^2 + w^2}.
+  \label{eq:model}
+\end{equation}
+This is \code{generic\_signal(x, A, w, l, m, b)}. The template $u$ has extrema of $\pm1$ at
+$x = l\pm w$, so $A$ is the wiggle's height, $w$ its half-width and $l$ its centre. The line
+is centred on $l$, so $b$ is the baseline at the wiggle's centre and $m$ the slope there.
+Stars scatter about the model with variance
+\begin{equation}
+  \sigma_i^2 = \ss^2 + \mathrm{err}_i^2,
+\end{equation}
+where $\ss$ is the stream's intrinsic width in this observable (\code{sig} in the code) and
+$\mathrm{err}_i$ the star's measurement error (zero for noiseless mocks).
+
+The six parameters fall into two groups, and everything that follows depends on the split:
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & parameters & how the code handles them \\
+\midrule
+linear & $\bth = (A, m, b)$ & exact closed form at every grid point \\
+nonlinear & $l,\ w,\ \ss$ & grids: \code{grid\_dict['l']}, \code{['w']}, \code{['sig\_<key>']} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+``Linear'' means linear in the \emph{parameter}: with $(l, w)$ fixed, every $u_i$ is just a
+number, and $A$, $m$, $b$ only multiply known columns. $w$ and $l$ sit inside $u$, and
+$\ss$ sits inside the variance, so they change the \emph{shape} of the likelihood.
+
+Each observable is fit on its own, with its own $A$, $m$, $b$, $w$ and $\ss$. Only $l$ is
+shared, because it is the scan variable. \code{gridsearch(..., keys=[...])} picks which
+observables are searched, and nothing couples them.
+
+%==========================================================================
+\section{The likelihood in one window}
+%==========================================================================
+
+For one observable and one trial centre $l$, the code keeps the stars with
+$|x_i - l| < W$, where the half-width $W$ ($\max w$ times \code{filter\_window\_factor}) is
+the same for every $(w,\ss)$. With \code{uncertainties=True} it also keeps only the stars
+that pass that observable's precision cut (\code{obs\_limit}). The log-likelihood of the
+window is
+\begin{equation}
+  \ln L(A,m,b;\,l,w,\ss) = -\frac12\sum_i\frac{\left(y_i - A u_i - m x_i' - b\right)^2}{\sigma_i^2}
+    - \frac12\sum_i\ln\!\left(2\pi\sigma_i^2\right),
+  \qquad x_i' \equiv x_i - l .
+  \label{eq:lnL}
+\end{equation}
+The window median is \emph{not} subtracted: $b$ does that job, and it is fit together with
+the wiggle instead of being estimated from data that contain it.
+
+Two things about Eq.~\eqref{eq:lnL} matter later.
+\begin{itemize}
+  \item The normalisation term depends on $\ss$, and it is what stops $\ss$ from growing
+        without bound. So comparisons across $\ss$ must use the \emph{full} $\ln L$, not
+        $\ln L - \ln L_{\rm null}$.
+  \item Every $(w,\ss)$ at a given $l$ is scored on the same stars, so their likelihoods
+        can be compared and combined. Different $l$ use different stars, so likelihoods at
+        different $l$ cannot (\S\ref{sec:l}).
+\end{itemize}
+
+%==========================================================================
+\section{The closed form at one grid point}
+\label{sec:closed}
+%==========================================================================
+
+Fix $(l, w, \ss)$. Then Eq.~\eqref{eq:lnL} is weighted linear least squares.
+
+\subsection{Matrix form}
+Stack the three known columns into a design matrix and weight by $1/\sigma_i^2$:
+\begin{equation}
+  X_i = \left(u_i,\ x_i',\ 1\right),\qquad
+  F = \sum_i\frac{X_i^{\!\top} X_i}{\sigma_i^2},\qquad
+  g = \sum_i\frac{X_i^{\!\top} y_i}{\sigma_i^2}.
+\end{equation}
+$F$ is the $3\times3$ normal (Fisher) matrix. Expanding the square and completing it gives
+\begin{equation}
+  \boxed{\;\ln L(\bth) = \lnLmax - \tfrac12(\bth - \hat\bth)^{\!\top} F\,(\bth - \hat\bth),
+  \qquad \hat\bth = F^{-1}g,\qquad \mathrm{Cov}(\bth) = F^{-1}.\;}
+  \label{eq:paraboloid}
+\end{equation}
+This is exact, not a Taylor expansion: $\ln L$ is a quadratic function of $\bth$, so with flat
+priors the posterior on $(A,m,b)$ at fixed $(l,w,\ss)$ is \emph{exactly} a 3-d gaussian, with
+mean $\hat\bth$ and covariance $F^{-1}$.
+
+\subsection{Eliminating the line, in sums}
+The code doesn't invert a $3\times3$ for every $(w,\ss)$. It splits $\bth$ into $A$ and the
+nuisance pair $(m,b)$. Write $S_{ab} = \sum_i a_i b_i/\sigma_i^2$ for any two columns
+(with $1$ for the constant column, so $S_{11} = \sum 1/\sigma_i^2$). Then
+\begin{equation}
+  F = \begin{pmatrix} S_{uu} & f^{\!\top} \\ f & F_{nn}\end{pmatrix},\qquad
+  f = \begin{pmatrix} S_{ux} \\ S_{u1}\end{pmatrix},\qquad
+  F_{nn} = \begin{pmatrix} S_{xx} & S_{x1} \\ S_{x1} & S_{11}\end{pmatrix},
+\end{equation}
+with $x$ standing for $x'$. $F_{nn}$, the line's block, doesn't involve $u$, so it doesn't
+depend on $w$.
+
+\paragraph{Step 1: the best line for a given $A$.} At fixed $A$, the model minus the wiggle
+is a straight-line fit to $y - Au$:
+\begin{equation}
+  \begin{pmatrix} m \\ b\end{pmatrix}\!(A) = F_{nn}^{-1}\begin{pmatrix} S_{xy} - A S_{xu}\\ S_{1y} - A S_{1u}\end{pmatrix}
+  = \begin{pmatrix} m_0 \\ b_0\end{pmatrix} - A\begin{pmatrix} c_m \\ c_b\end{pmatrix},
+  \qquad
+  \begin{pmatrix} c_m \\ c_b\end{pmatrix} = F_{nn}^{-1} f .
+  \label{eq:lineA}
+\end{equation}
+$(m_0, b_0)$ is the best line with no wiggle (the null fit). $(c_m, c_b)$ is the best line
+fit to the \emph{template} itself: how much of $u$ a line can imitate.
+
+\paragraph{Step 2: substitute back.} Putting Eq.~\eqref{eq:lineA} into $\ln L$ leaves a
+parabola in $A$ alone,
+\begin{equation}
+  \ln L_{\rm prof}(A) = \ln L_{\rm null} + A\,\Seff{uy} - \tfrac12A^2\,\Seff{uu},
+\end{equation}
+with the \emph{effective} sums
+\begin{equation}
+  \Seff{uu} = S_{uu} - (S_{ux}c_m + S_{u1}c_b),\qquad
+  \Seff{uy} = S_{uy} - (S_{ux}m_0 + S_{u1}b_0).
+\end{equation}
+($\Seff{uu}$ is the Schur complement of $F_{nn}$ in $F$.) Completing the square:
+\begin{equation}
+  \boxed{\;
+  \begin{aligned}
+  \Ahat &= \Seff{uy}/\Seff{uu}, & \sA &= 1/\sqrt{\Seff{uu}},\\
+  \hat m &= m_0 - \Ahat c_m, & \hat b &= b_0 - \Ahat c_b,\\
+  \lnLmax &= \ln L_{\rm null} + \frac{(\Seff{uy})^2}{2\Seff{uu}}, &
+  \ln L_{\rm null} &= -\tfrac12\left(S_{yy} - m_0S_{xy} - b_0S_{1y}\right) - \tfrac12\textstyle\sum_i\ln(2\pi\sigma_i^2).
+  \end{aligned}\;}
+  \label{eq:closed}
+\end{equation}
+These are \code{A\_hat}, \code{sig\_A}, \code{m\_hat}, \code{b\_hat}, \code{lnL\_max} and
+\code{lnL\_null} in \code{\_closed\_form\_one\_loc}. Each sum over stars is one matrix
+product over all $(w,\ss)$ at once. \code{make\_figures.py} checks them against
+\code{np.linalg} on the $3\times3$ system and against a numerical integral over $(m,b)$
+(\S\ref{sec:marg_lin}). They agree to $10^{-13}$ in $\ln L$, and $\le 3\times10^{-16}$ in the
+parameters.
+
+\subsection{What the effective sums mean}
+Let $\tilde u_i = c_m x_i' + c_b$ be the best weighted line through the template, and
+$\uperp = u - \tilde u$ what's left (Fig.~\ref{fig:closed}b). The least-squares residual is
+orthogonal to the line's columns, so
+\begin{equation}
+  \Seff{uu} = \sum_i\frac{u_{\perp,i}^2}{\sigma_i^2},\qquad
+  \Seff{uy} = \sum_i\frac{u_{\perp,i}\,y_i}{\sigma_i^2}.
+\end{equation}
+So $\Ahat$ is an ordinary template fit, done with $\uperp$, the part of the wiggle a straight
+line \emph{can't} imitate. That is the whole effect of the free line:
+\begin{itemize}
+  \item A line in the data has zero overlap with $\uperp$, so \emph{any} slope or offset
+        leaves $\Ahat$ untouched.
+  \item The price is information. $\uperp$ is smaller than $u$, so $\sA$ is larger than
+        $1/\sqrt{S_{uu}}$, the uncertainty you'd get if the line were known. A narrow wiggle
+        looks nothing like a line and loses little. A wide one, whose lobes span most of the
+        window, looks a lot like a slope and loses a lot (Fig.~\ref{fig:closed}b,
+        Fig.~\ref{fig:snr}a). For uniformly spread stars, $\sA$ grows by $\times1.29$ at
+        $w = 2^\circ$ and $\times1.88$ at $w = 5^\circ$ in a $\pm15^\circ$ window.
+\end{itemize}
+
+\subsection{\texorpdfstring{Uncertainties on $m$ and $b$}{Uncertainties on m and b}}
+The full covariance $F^{-1}$ follows from the same blocks (block inversion):
+\begin{equation}
+  \mathrm{Var}(A) = \sA^2,\qquad
+  \mathrm{Cov}(A,m) = -c_m\sA^2,\qquad
+  \mathrm{Cov}(A,b) = -c_b\sA^2,\qquad
+  \mathrm{Cov}\!\begin{pmatrix} m \\ b\end{pmatrix} = F_{nn}^{-1} + \sA^2\begin{pmatrix} c_m \\ c_b\end{pmatrix}\!\begin{pmatrix} c_m & c_b\end{pmatrix},
+\end{equation}
+so
+\begin{equation}
+  \sigma_m^2 = \frac{S_{11}}{\det F_{nn}} + c_m^2\sA^2,\qquad
+  \sigma_b^2 = \frac{S_{xx}}{\det F_{nn}} + c_b^2\sA^2 .
+  \label{eq:sigmb}
+\end{equation}
+The first term is the line's uncertainty if there were no wiggle to fit. The second is what
+the line inherits from not knowing $A$. Since $u$ is odd about $l$, it mostly trades off with
+the slope: $c_m$ is large and $c_b$ small (for stars spread symmetrically about $l$, $c_b$ is
+zero). \code{filter.py} has $c_m$, $c_b$, $\det F_{nn}$ in hand but doesn't return $\sigma_m$,
+$\sigma_b$; two lines in \code{\_closed\_form\_one\_loc} would add them (\code{make\_figures.py}
+does).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figs/fig1_closed_form.pdf}
+  \caption{The closed form at one $(l,w,\ss)$: 250 stars in a $\pm10^\circ$ window, true
+  $A = 0.06$, $w = 2$, $m = 0.012$, $b = 0.10$, $\ss = 0.15$, fit at the true $w$ and $\ss$.
+  \textbf{(a)} The data, the best wiggle + line (green) and its line part (dotted), and the
+  best line with no wiggle (blue). $\Ahat = 0.055\pm0.019$, $z = 2.8$.
+  \textbf{(b)} The template $u$ (dashed) and $\uperp$, what's left after the best line
+  through it is removed (solid), for three widths. The fraction of the template that
+  survives, $\sqrt{\Seff{uu}/S_{uu}}$, falls from 0.87 at $w = 0.7$ to 0.33 at $w = 6$.
+  \textbf{(c)} The joint gaussian in $(A,m)$ ($b$ integrated out): 1 and 2$\sigma$ contours.
+  $A$ and $m$ are anticorrelated because a wiggle's lobes look partly like a slope. The green
+  line is the profile path (the best $m$ for each $A$, Eq.~\ref{eq:lineA}). The red dotted
+  line fixes $m$ at $\hat m$.
+  \textbf{(d)} The posterior on $A$ three ways, all computed by brute force on an
+  $(A,m,b)$ grid. Integrating over $(m,b)$ and maximising over $(m,b)$ give the
+  \emph{same} curve, of width $\sA = 0.019$. Fixing $(m,b)$ at their best values gives a
+  narrower one, $1/\sqrt{S_{uu}} = 0.013$, which is overconfident.}
+  \label{fig:closed}
+\end{figure}
+
+%==========================================================================
+\section{What ``marginal'' means for each quantity}
+\label{sec:marg}
+%==========================================================================
+
+\subsection{The full posterior, and the one-line answer}
+At a fixed $l$, Bayes' rule gives the joint posterior of the other five parameters:
+\begin{equation}
+  p(A, m, b, w, \ss\mid y, l) \propto L(A,m,b;\,l,w,\ss)\;\pi(A)\,\pi(m)\,\pi(b)\,\pi(w)\,\pi(\ss).
+\end{equation}
+The priors on $A$, $m$, $b$ are flat. ``The marginal posterior of $X$'' always means
+integrating this over \emph{every other parameter except $l$}. So
+\begin{center}
+\fbox{\parbox{0.9\textwidth}{\centering
+$p(A\mid l)$ integrates over $m$ and $b$ (analytically, exactly) \emph{and} over $w$ and
+$\ss$ (by summing over the grid). It does not integrate over $l$, and it never involves the
+other observables.}}
+\end{center}
+The two kinds of integral are done differently because of the linear/nonlinear split:
+\begin{itemize}
+  \item over the \textbf{linear} parameters, the posterior is a gaussian
+        (Eq.~\ref{eq:paraboloid}), and gaussian integrals have closed forms
+        (\S\ref{sec:marg_lin});
+  \item over the \textbf{nonlinear} ones, there's no closed form, so the integral is a
+        weighted sum over grid points (\S\ref{sec:marg_nonlin}).
+\end{itemize}
+
+What each output does with each parameter:
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}llllll@{}}
+\toprule
+output & $A$ & $m,b$ & $w,\ss$ & $l$ & function \\
+\midrule
+\code{A\_hat}, \code{m\_hat}, \code{b\_hat} & maximised & maximised & fixed & fixed & \code{gridsearch} \\
+\code{sig\_A} & -- & integrated (= profiled) & fixed & fixed & \code{gridsearch} \\
+\code{lnL\_max} & maximised & maximised & fixed & fixed & \code{gridsearch} \\
+\code{lnL\_marg} & maximised & integrated & fixed & fixed & \code{gridsearch} \\
+mixture weights $W_j$ & integrated & integrated & fixed (one per $j$) & fixed & \code{mixture\_weights} \\
+$p(A\mid l)$, $z(l)$ & -- & integrated & integrated & fixed & \code{marginal\_A} \\
+$p(w\mid l)$, $p(\ss\mid l)$ & integrated & integrated & other one integrated & fixed & \code{marginal\_quantiles} \\
+\code{profile\_best} & maximised & maximised & maximised & fixed & \code{profile\_best} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Over the linear parameters: a gaussian integral}
+\label{sec:marg_lin}
+How do you marginalise to get a \emph{linear} parameter, say $m$? At fixed $(l,w,\ss)$ the
+posterior on $(A,m,b)$ is the 3-d gaussian $N(\hat\bth, F^{-1})$. Integrating a gaussian
+over some of its variables leaves a gaussian in the rest, with the \emph{same} mean and the
+corresponding \emph{block of the covariance}. So
+\begin{equation}
+  p(A\mid l,w,\ss) = N(\Ahat, \sA),\qquad
+  p(m\mid l,w,\ss) = N(\hat m, \sigma_m),\qquad
+  p(b\mid l,w,\ss) = N(\hat b, \sigma_b),
+\end{equation}
+with $\sA$, $\sigma_m$, $\sigma_b$ the square roots of the diagonal of $F^{-1}$
+(Eqs.~\ref{eq:closed} and \ref{eq:sigmb}). No integral has to be computed. The joint
+marginal of any pair, e.g.\ $p(A,m\mid l,w,\ss)$, is the 2-d gaussian with that $2\times2$ block
+(Fig.~\ref{fig:closed}c).
+
+\paragraph{Marginal, profile, conditional.} There are three ways to get rid of $(m,b)$ when
+you care about $A$ (Fig.~\ref{fig:closed}d):
+\begin{itemize}
+  \item \textbf{marginal}: integrate over $(m,b)$. Width $\sA = 1/\sqrt{\Seff{uu}}$.
+  \item \textbf{profile}: for each $A$, refit $(m,b)$ (Eq.~\ref{eq:lineA}). For a
+        gaussian this gives exactly the same shape in $A$ as the marginal, because the
+        maximum of a gaussian over some variables and its integral over them differ only by
+        a constant. So $\sA$ is both.
+  \item \textbf{conditional}: fix $(m,b)$ at their best values. Width $1/\sqrt{S_{uu}}$,
+        narrower, because it pretends the line is known. Wrong whenever $A$ and the line
+        are correlated.
+\end{itemize}
+
+\paragraph{The constant matters when comparing grid points.} The marginal and the profile
+have the same \emph{shape}, but different \emph{normalisations}:
+\begin{equation}
+  \int\!\!\int L(A,m,b)\,dm\,db = L_{\rm prof}(A)\,\frac{2\pi}{\sqrt{\det F_{nn}}}
+  \quad\Longrightarrow\quad
+  \code{lnL\_marg} = \lnLmax + \ln 2\pi - \tfrac12\ln\det F_{nn}.
+\end{equation}
+$2\pi/\sqrt{\det F_{nn}}$ is the volume of the likelihood's peak in $(m,b)$: a tightly
+constrained line has a small volume. It doesn't depend on $w$, but it does depend on $\ss$
+(with no measurement errors, $\det F_{nn}\propto\ss^{-4}$), so it changes how different
+$\ss$ values are weighted. Integrating out $A$ as well multiplies by one more factor,
+$\sqrt{2\pi}\,\sA$, so the total likelihood volume at grid point $j$, the \emph{evidence}
+for that $(w,\ss)$, is
+\begin{equation}
+  Z_j = \int L\,dA\,dm\,db = L_{\max,j}\,\frac{(2\pi)^{3/2}}{\sqrt{\det F_j}}
+      = L_{\max,j}\,\frac{2\pi}{\sqrt{\det F_{nn,j}}}\,\sqrt{2\pi}\,\sigma_{A,j},
+  \label{eq:evidence}
+\end{equation}
+using $\det F = \det F_{nn}\,\Seff{uu}$. In logs, $\ln Z_j = \code{lnL\_marg} + \ln\sA + $
+const, which is exactly what \code{mixture\_weights} computes.
+
+\paragraph{The flat priors on $A$, $m$, $b$ are improper, and it doesn't matter, mostly.}
+A flat prior over a range $\Delta A\,\Delta m\,\Delta b$ divides every $Z_j$ by the same
+number, so it cancels when the $W_j$ below are normalised. It does \emph{not} cancel in a
+Bayes factor between ``wiggle + line'' and ``line only'', which have different numbers of
+parameters: there the answer scales with the arbitrary $\Delta A$. That's one reason the
+code reports a tail probability (\S\ref{sec:snr}) rather than a Bayes factor.
+
+\subsection{Over the nonlinear parameters: a weighted sum}
+\label{sec:marg_nonlin}
+Integrating over $(w,\ss)$ means summing over the grid, $j = (w_j, \sigma_{{\rm s},j})$:
+\begin{equation}
+  p(\bth\mid l) \propto \sum_j \pi_j\,L(\bth;\,l, w_j, \sigma_{{\rm s},j})
+  = \sum_j \pi_j\,Z_j\;N(\bth;\,\hat\bth_j, F_j^{-1}).
+\end{equation}
+Every term is a gaussian times its evidence, so with $W_j = \pi_j Z_j/\sum_k\pi_k Z_k$:
+\begin{equation}
+  \boxed{\;p(\bth\mid l) = \sum_j W_j\,N\!\left(\bth;\,\hat\bth_j,\,F_j^{-1}\right).\;}
+\end{equation}
+Then each linear parameter's marginal is the same mixture, read off one coordinate:
+\begin{gather}
+  p(A\mid l) = \sum_j W_j\,N(A;\,\Ahat_j,\sigma_{A,j}),\notag\\
+  p(m\mid l) = \sum_j W_j\,N(m;\,\hat m_j,\sigma_{m,j}),\qquad
+  p(b\mid l) = \sum_j W_j\,N(b;\,\hat b_j,\sigma_{b,j}).
+\end{gather}
+\textbf{The weights $W_j$ are the same for $A$, $m$ and $b$}, because each $Z_j$ already has
+all three integrated out. Which linear parameter you look at only changes which mean and
+which diagonal element of $F_j^{-1}$ each component carries (Fig.~\ref{fig:marg}).
+\code{marginal\_A} builds $p(A\mid l)$; $p(m\mid l)$ and $p(b\mid l)$ would need
+$\sigma_{m,j}$ and $\sigma_{b,j}$ from Eq.~\eqref{eq:sigmb}.
+
+The grid parameters' marginals use the same weights, summed over the other grid axis:
+$p(w_j\mid l) = \sum_{\ss} W$ and $p(\sigma_{\rm s}\mid l) = \sum_w W$
+(\code{marginal\_quantiles}). Those are limited by the grid spacing.
+
+\paragraph{Why the weight is the evidence and not the best fit.} A $(w,\ss)$ whose likelihood
+is tall but needle-thin in $(A,m,b)$ is less supported than its peak suggests. Weighting by
+$L_{\max,j}$ alone would profile over $\bth$ instead of marginalising it. The $\sA$ and
+$\det F_{nn}$ factors in Eq.~\eqref{eq:evidence} are the widths that turn heights into
+volumes.
+
+\paragraph{Moments.} For any linear parameter, the mean of the mixture is
+$\sum_j W_j\hat\theta_j$, and the variance splits into ``within'' ($\sum_j W_j\sigma_j^2$,
+the noise at fixed $(w,\ss)$) and ``between'' ($\sum_j W_j(\hat\theta_j - \text{mean})^2$,
+how much the best fit moves across plausible $(w,\ss)$). \code{marginal\_A} returns both for
+$A$. In Fig.~\ref{fig:marg} the ``between'' standard deviation is $0.6\times$ the
+``within'' one for $A$ and $0.7\times$ for $m$ (wider wiggles want smaller amplitudes and a
+different slope), but only $0.1\times$ for $b$.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figs/fig2_marginals.pdf}
+  \caption{Marginalising over $(w,\ss)$ at one $l$: 220 stars in $\pm12.5^\circ$, true
+  $A = 0.08$, $w = 1.5$, $m = 0.010$, $b = 0.20$, $\ss = 0.15$; 40 log-spaced $w$ from 0.2 to
+  5 and 9 values of $\ss$.
+  \textbf{(a)} $\Ahat_j\pm\sigma_{A,j}$ against $w$ (at the best-supported $\ss$) and the
+  marginal $p(w\mid l)$ (grey). Wider templates fit the same data with smaller amplitudes.
+  \textbf{(b)--(d)} The marginals of $A$, $m$ and $b$ (black), each a mixture of gaussians
+  with the \emph{same} weights $W_j$. Thin lines are the components grouped by $w$, scaled
+  up $\times6$. $z = 3.9$ for $A$.}
+  \label{fig:marg}
+\end{figure}
+
+\subsection{\texorpdfstring{Why $l$ is never marginalised}{Why l is never marginalised}}
+\label{sec:l}
+Each $l$ has its own window, so $\ln L$ at two different $l$ are sums over different stars
+and can't be put in one posterior. The filter is a \emph{scan}: every output is
+conditional on $l$, and the question at each $l$ is ``is there a wiggle centred here?''. To
+compare locations, use a quantity that is relative to that window's own null, like $z(l)$ or
+\code{profile\_best}'s \code{dll} $= \max_{w,\ss}\lnLmax - \max_{\ss}\ln L_{\rm null}$.
+
+%==========================================================================
+\section{\texorpdfstring{The prior on $w$}{The prior on w}}
+\label{sec:prior}
+%==========================================================================
+
+\subsection{The grid search itself has no prior}
+\code{gridsearch} returns likelihoods at grid points, and nothing in it depends on a
+prior. \code{profile\_best} (maximum over the grid) doesn't either, except through the grid's
+range. The prior on $w$ enters in exactly one place, the mixture weights,
+$W_j\propto\pi_j Z_j$. So everything downstream of \code{mixture\_weights} depends on it:
+$p(A\mid l)$, $z(l)$, $p(w\mid l)$, and \code{ghost\_flags} (which reads $p(w\mid l)$).
+
+\subsection{The grid spacing is part of the prior}
+A sum over grid points stands in for an integral:
+\begin{equation}
+  \int \pi(w)\,Z(w)\,dw \;\approx\; \sum_j \pi(w_j)\,\Delta w_j\,Z(w_j),
+\end{equation}
+where $\Delta w_j$ is the width of the cell around $w_j$. The code's weight for cell $j$ is
+$\pi_j$ = 1 (\code{w\_prior='flat'}) or $1/w_j$ (\code{'log'}). Matching the two, the
+prior density the code actually uses is
+\begin{equation}
+  \boxed{\;\pi_{\rm eff}(w) \propto \frac{\pi_j}{\Delta w_j}.\;}
+\end{equation}
+On a linear grid $\Delta w$ is constant; on a log grid $\Delta w_j\propto w_j$. So there are
+two knobs, and both are priors:
+
+\begin{center}
+\begin{tabular}{@{}llll@{}}
+\toprule
+$w$ grid (\code{make\_grid\_dict(wprior=...)}) & \code{w\_prior} in \code{marginal\_A} etc. & $\pi_{\rm eff}(w)$ & i.e. \\
+\midrule
+linear (\code{'flat'}) & \code{'flat'} & const & flat in $w$ \\
+linear (\code{'flat'}) & \code{'log'}  & $1/w$ & flat in $\ln w$ \\
+log (\code{'log'}, the default) & \code{'flat'} (the default) & $1/w$ & flat in $\ln w$ \\
+log (\code{'log'}) & \code{'log'} & $1/w^2$ & two factors of $1/w$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+So: the prior is applied \emph{after} the grid search, in the weights, but the grid you
+chose \emph{before} the search is already half of it. The defaults (log grid, flat weights)
+give a prior flat in $\ln w$, the usual choice for a scale parameter. Calling
+\code{marginal\_A(..., w\_prior='log')} on a \code{make\_grid\_dict} grid applies $1/w$
+twice. Fig.~\ref{fig:prior}a shows the four.
+
+The grid also sets the resolution, separately from the prior: a log grid puts more points at
+small $w$, where $u$ changes fastest with $w$. A linear grid with \code{w\_prior='log'} has
+the same prior as a log grid but resolves narrow wiggles worse.
+
+\subsection{The range is part of it too}
+$\pi(w)$ is zero outside $[\min w, \max w]$. $\max w$ also sets the window half-width
+$W$ (it is $\max w$ times \code{filter\_window\_factor}), so changing it changes which
+stars are scored, not just the prior. \code{make\_grid\_dict} sets the range physically: 25\,pc to
+1\,kpc at the stream's mean distance.
+
+\subsection{How much it matters}
+When the data pin $w$ down, the prior hardly matters. When they don't, it can move $z$ by
+several tenths, enough to cross a threshold. In Fig.~\ref{fig:prior} (a weak wiggle,
+$z\approx3$), the four choices give $z = 3.14$, 2.81, 2.91 and 2.54. The flat-in-$w$ prior
+gives the wide templates the most weight, and they find the larger amplitudes here
+($P(w>3^\circ) = 0.38$, against 0.22 flat in $\ln w$ and 0.05 for $1/w^2$). The $\ss$ prior
+works the same way; its grid is linear and its weights flat, so it is flat in $\ss$, but
+$\ss$ is usually so well measured that its prior is irrelevant.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figs/fig3_w_prior.pdf}
+  \caption{The prior on $w$. \textbf{(a)} The prior each combination of grid and
+  \code{w\_prior} implies, per unit $\ln w$ (so flat in $\ln w$ is horizontal), for 40-point
+  grids from 0.1 to 5. A linear grid with $1/w$ weights and a log grid with flat weights are
+  the same prior. \textbf{(b)} $p(w\mid l)$ for a weak wiggle (220 stars, true $A = 0.05$,
+  $w = 1$, $\ss = 0.15$), under each choice. \textbf{(c)} The resulting $p(A\mid l)$ and $z$.}
+  \label{fig:prior}
+\end{figure}
+
+%==========================================================================
+\section{\texorpdfstring{Signal-to-noise: the matched filter, and what $z$ is}{Signal-to-noise: the matched filter, and what z is}}
+\label{sec:snr}
+%==========================================================================
+
+\subsection{The textbook matched filter}
+Data $y_i = A u_i + n_i$ with gaussian noise of variance $\sigma_i^2$ and a known template
+$u$. The linear filter that best separates signal from noise weights each data point by
+$u_i/\sigma_i^2$, and its output, normalised so that it is in units of its own noise, is
+the signal-to-noise ratio
+\begin{equation}
+  \rho = \frac{\sum_i u_i y_i/\sigma_i^2}{\sqrt{\sum_i u_i^2/\sigma_i^2}}
+       = \frac{S_{uy}}{\sqrt{S_{uu}}} = \frac{\Ahat}{\sA}.
+\end{equation}
+Three properties make it useful: with no signal, $\rho\sim N(0,1)$; with a signal, its
+expected value is the \emph{optimal S/N} $\rho_{\rm opt} = A\sqrt{S_{uu}}$; and
+$\rho^2/2$ is the log-likelihood ratio between ``signal'' and ``no signal''.
+
+\subsection{With the free line}
+Everything carries over with $u\to\uperp$:
+\begin{equation}
+  \boxed{\;\rho = \frac{\Seff{uy}}{\sqrt{\Seff{uu}}} = \frac{\Ahat}{\sA},\qquad
+  \rho^2 = 2\left(\lnLmax - \ln L_{\rm null}\right),\qquad
+  \langle\rho\rangle = A_{\rm true}\sqrt{\Seff{uu}} = \frac{A_{\rm true}}{\sA}.\;}
+\end{equation}
+So the filter is a matched filter whose template is $\uperp$, the wiggle with its best-fit
+line removed, and its S/N at one $(l,w,\ss)$ is simply $\Ahat/\sA$. It is the code's
+\code{z\_profile} at the best $(w,\ss)$.
+\begin{itemize}
+  \item With no wiggle, $\rho\sim N(0,1)$ exactly, whatever line the data have, as long as
+        the $\sigma_i$ are right ($\Seff{uy}$ is a weighted sum of gaussians with variance
+        $\Seff{uu}$, and the line drops out). In Fig.~\ref{fig:snr}b, $\rho$ at a fixed
+        template has standard deviation 1.00 over 20000 pure-noise realisations.
+  \item \textbf{The expected S/N needs no noise draw.} $A_{\rm true}\sqrt{\Seff{uu}}$
+        depends only on the stars' positions, their $\sigma_i$, and the true $(A,w)$. For
+        a systematic grid of impacts, it is the ``how detectable is this, on average''
+        number, computed from the noiseless mock (Fig.~\ref{fig:snr}c).
+  \item Each star contributes $u_{\perp,i}^2/\sigma_i^2$ to $\rho_{\rm opt}^2$: stars near
+        $l\pm w$, with small errors, in the part of the template a line can't imitate.
+\end{itemize}
+
+\subsection{\texorpdfstring{Many templates: the profile S/N and the marginal $z$}{Many templates: the profile S/N and the marginal z}}
+We don't know $w$ or $\ss$, so the search tries a bank of templates. There are two ways to
+turn the bank into one number per $l$:
+\begin{itemize}
+  \item \textbf{the best template} (\code{profile\_best}'s \code{z\_profile}). The maximum
+        of many $N(0,1)$ draws is not $N(0,1)$: picking the best of 40 widths raises the
+        pure-noise $|\rho|$ (Fig.~\ref{fig:snr}b: 99.87th percentile 3.47 instead of 3.17,
+        standard deviation 1.36). This is a look-elsewhere effect within one $l$.
+  \item \textbf{the marginal $z$} (\code{marginal\_A}). The posterior on $A$ is the mixture
+        $\sum_j W_j N(\Ahat_j, \sigma_{A,j})$. Its probability of being positive is
+        $P_+ = \sum_j W_j\Phi(\Ahat_j/\sigma_{A,j})$, and
+        \begin{equation}
+          z = \Phi^{-1}(P_+)
+        \end{equation}
+        is the S/N a single gaussian would need to put the same fraction of its probability
+        on the far side of zero. With one template, $z = \Ahat/\sA = \rho$ exactly. With
+        many, the evidence weights favour templates that fit well over many $(A,m,b)$, not
+        just ones that fit noise best, and in this toy $z$ under pure noise stays close to
+        $N(0,1)$ (standard deviation 0.98, 99.87th percentile 3.12). With a signal it comes
+        out slightly below $\rho_{\rm opt}$ (Fig.~\ref{fig:snr}c), the cost of not knowing
+        $w$.
+\end{itemize}
+The two are related by $|z|\lesssim\sqrt{2\,\code{dll}}\le|z_{\rm profile}|$.
+
+So, the answer to ``what is the S/N here?'': \textbf{$\Ahat/\sA$ at a fixed template is
+exactly the matched-filter S/N. $z(l)$ is its generalisation to an unknown template}, the
+marginal posterior's distance from zero in units of a gaussian's $\sigma$.
+
+\paragraph{What neither one fixes.} Both are statements at one $l$, in one observable.
+Scanning $\sim$100--1000 correlated values of $l$ in up to four observables crosses any
+per-$l$ threshold far more often than the per-$l$ tail probability says. A threshold for
+``this stream has a detection'' has to be calibrated with pure-noise mocks: replace each $y_i$
+with a draw from $N(0,\sigma_i)$ at the same $x_i$, run the identical pipeline, and read
+the threshold off the distribution of $\max_l|z|$. And both are only as good as
+$\sigma_i$: non-gaussian scatter or underestimated errors make them overconfident.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figs/fig4_snr.pdf}
+  \caption{The matched-filter view.
+  \textbf{(a)} The fraction of the template that survives the free line,
+  $\sqrt{\Seff{uu}/S_{uu}}$ (black), and the resulting inflation of $\sA$ (red), against $w$
+  over the window half-width, for uniformly spread stars. Dots: $w = 2$ and 5 in a
+  $\pm15^\circ$ window ($\times1.29$, $\times1.88$).
+  \textbf{(b)} Pure noise (a line, no wiggle; 300 stars, $\ss = 0.15$ known, 40 log-spaced
+  $w$ from 0.2 to 5), 20000 realisations at one $l$: $|\rho|$ for a single template,
+  $\max_w|\rho|$, and the marginal $|z|$, with the 99.87th percentiles.
+  \textbf{(c)} Injected wiggles ($w = 1.5$), 1000 realisations per amplitude: median and
+  16--84\% of each statistic against the expected S/N $A_{\rm true}/\sA$.}
+  \label{fig:snr}
+\end{figure}
+
+%==========================================================================
+\section{\texorpdfstring{From $z(l)$ to detections}{From z(l) to detections}}
+%==========================================================================
+
+$z(l)$ asks ``does a wiggle centred \emph{here} have nonzero amplitude?'', not ``is there a
+feature centred here?''. Every strong wiggle produces opposite-sign \emph{ghost} peaks
+about a window half-width away, where a wide template fits one of its lobes. Comparing to
+the null line doesn't remove them, because at a ghost the window really does contain
+structure a line can't fit. \code{filter.py} flags suspicious peaks rather than removing
+them:
+\begin{itemize}
+  \item \code{find\_z\_peaks}: local maxima of $|z(l)|$ above \code{z\_thresh}.
+  \item \code{ghost\_flags}: a ghost has no resolved width, so its $p(w\mid l)$ piles up at
+        $\max w$, and it has a stronger, opposite-sign peak within reach. Optionally it
+        reruns ambiguous peaks with the $w$ grid extended, to tell a ghost from a real
+        feature wider than the grid. Since it reads $p(w\mid l)$, it depends on the $w$
+        prior (\S\ref{sec:prior}).
+  \item \code{rank\_smooth\_peaks} / \code{monotone\_run}: ranks peaks by $|z|$ and counts
+        how many steps in $l$ $|z|$ keeps falling on each side (a sign change ends the
+        count). A real, isolated wiggle gives a smooth hump in $z(l)$; a peak with only a
+        few falling steps on either side is noise on a shoulder or a blend. The counts are
+        in grid steps, so their meaning depends on the $l$ spacing.
+\end{itemize}
+
+%==========================================================================
+\section{Where things live in the code}
+%==========================================================================
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+quantity & symbol & in \code{filter.py} \\
+\midrule
+model, Eq.~\eqref{eq:model} & $A u + m x' + b$ & \code{generic\_signal(x, A, w, l, m, b)} \\
+search grid & $l$, $w$, $\ss$ & \code{make\_grid\_dict} \\
+brute-force likelihood, Eq.~\eqref{eq:lnL} & $-\ln L$ & \code{nll\_model\_full}, \code{nll\_gaussian} \\
+closed form, Eq.~\eqref{eq:closed} & $\Ahat,\sA,\hat m,\hat b,\lnLmax,\ln L_{\rm null}$ & \code{gridsearch} $\to$ \code{res[...]} \\
+line marginalised & $\lnLmax + \ln2\pi - \frac12\ln\det F_{nn}$ & \code{res['lnL\_marg']} \\
+best line for a given $A$ & $(m,b)(A)$, Eq.~\eqref{eq:lineA} & \code{fit\_baseline} \\
+mixture weights & $\ln W_j$ & \code{mixture\_weights} \\
+marginal posterior on $A$ & quantiles, moments, $P_+$, $z$ & \code{marginal\_A}, \code{mixture\_pdf} \\
+marginals of grid parameters & $p(w\mid l)$, $p(\ss\mid l)$ & \code{marginal\_quantiles} \\
+profile over everything & best $w,\ss,\Ahat,\sA,\hat m,\hat b$; \code{dll}; $z_{\rm profile}$ & \code{profile\_best} \\
+peaks and flags & & \code{find\_z\_peaks}, \code{ghost\_flags}, \code{rank\_smooth\_peaks} \\
+precision cuts & & \code{obs\_limit}, \code{PRECISION\_REQUIREMENTS\_DICT} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\end{document}
