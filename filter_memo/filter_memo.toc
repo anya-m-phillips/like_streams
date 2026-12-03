@@ -1,0 +1,31 @@
+\contentsline {section}{\numberline {1}The model and its parameters}{2}{section.1}%
+\contentsline {section}{\numberline {2}The likelihood in one window}{2}{section.2}%
+\contentsline {section}{\numberline {3}The closed form at one grid point}{3}{section.3}%
+\contentsline {subsection}{\numberline {3.1}Matrix form}{3}{subsection.3.1}%
+\contentsline {subsection}{\numberline {3.2}Eliminating the line, in sums}{3}{subsection.3.2}%
+\contentsline {paragraph}{Step 1: the best line for a given $A$.}{3}{section*.2}%
+\contentsline {paragraph}{Step 2: substitute back.}{4}{section*.3}%
+\contentsline {subsection}{\numberline {3.3}What the effective sums mean}{4}{subsection.3.3}%
+\contentsline {subsection}{\numberline {3.4}Uncertainties on $m$ and $b$}{4}{subsection.3.4}%
+\contentsline {section}{\numberline {4}What ``marginal'' means for each quantity}{5}{section.4}%
+\contentsline {subsection}{\numberline {4.1}The full posterior, and the one-line answer}{5}{subsection.4.1}%
+\contentsline {subsection}{\numberline {4.2}Over the linear parameters: a gaussian integral}{6}{subsection.4.2}%
+\contentsline {paragraph}{Marginal, profile, conditional.}{6}{section*.5}%
+\contentsline {paragraph}{The constant matters when comparing grid points.}{6}{section*.6}%
+\contentsline {paragraph}{The flat priors on $A$, $m$, $b$ are improper, and it doesn't matter, mostly.}{7}{section*.7}%
+\contentsline {subsection}{\numberline {4.3}Over the nonlinear parameters: a weighted sum}{7}{subsection.4.3}%
+\contentsline {paragraph}{Why the weight is the evidence and not the best fit.}{7}{section*.8}%
+\contentsline {paragraph}{Moments.}{7}{section*.9}%
+\contentsline {subsection}{\numberline {4.4}Why $l$ is never marginalised}{7}{subsection.4.4}%
+\contentsline {section}{\numberline {5}The prior on $w$}{8}{section.5}%
+\contentsline {subsection}{\numberline {5.1}The grid search itself has no prior}{8}{subsection.5.1}%
+\contentsline {subsection}{\numberline {5.2}The grid spacing is part of the prior}{8}{subsection.5.2}%
+\contentsline {subsection}{\numberline {5.3}The range is part of it too}{9}{subsection.5.3}%
+\contentsline {subsection}{\numberline {5.4}How much it matters}{9}{subsection.5.4}%
+\contentsline {section}{\numberline {6}Signal-to-noise: the matched filter, and what $z$ is}{9}{section.6}%
+\contentsline {subsection}{\numberline {6.1}The textbook matched filter}{9}{subsection.6.1}%
+\contentsline {subsection}{\numberline {6.2}With the free line}{10}{subsection.6.2}%
+\contentsline {subsection}{\numberline {6.3}Many templates: the profile S/N and the marginal $z$}{10}{subsection.6.3}%
+\contentsline {paragraph}{What neither one fixes.}{10}{section*.12}%
+\contentsline {section}{\numberline {7}From $z(l)$ to detections}{11}{section.7}%
+\contentsline {section}{\numberline {8}Where things live in the code}{11}{section.8}%
