@@ -310,7 +310,7 @@ for key in ['phi2', 'pm_phi1', 'pm_phi2']:
     ssc_table[key] = ssc_table[key+'_noised']
 # %%
 fig, ax = plt.subplots(figsize=[8,2])
-ax.scatter(ssc_table['phi1'], ssc_table['phi2'], c='k', s=1)
+ax.scatter(ssc_table['phi1'], ssc_table['pm_phi2'], c='k', s=1)
 # %%
 #### precision cuts. obs_limit keeps stars with <key>_err <= limit. the defaults
 # (filter.PRECISION_REQUIREMENTS_DICT) were tuned for the mocks; adjust here for real data.
@@ -330,8 +330,9 @@ GRID_KEYS = ['phi2','pm_phi1','pm_phi2'] # the dimensions to search. no v_gsr in
 grid_dict = filter.make_grid_dict(ssc_table, phi1_range=None, 
                                   grid_keys=GRID_KEYS,
                                   wprior='log', #<-- sample this in log space, mathematically treat as flat in future computing of the posterior. 
-                                  phys_width_max=0.5, 
-                                  n_points=200)
+                                  phys_width_max=1.,
+                                  phys_width_min=100*u.pc.to(u.kpc), 
+                                  n_points=150)
 
 filter_window_factor = 3. # filter window half-width = filter_window_factor*max(w grid)
 unc=True
@@ -339,7 +340,7 @@ unc=True
 res = filter.gridsearch(grid_dict, ssc_table, uncertainties=unc,
                         filter_window_factor=filter_window_factor,
                         precision_limits=precision_limits,
-                        min_stars=15, keys=GRID_KEYS)
+                        min_stars=200, keys=GRID_KEYS)
 margs = [filter.marginal_A(res, grid_dict, k) for k in tqdm(range(len(GRID_KEYS)))] 
 w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior=wprior)[0][:,0] for k in tqdm(range(len(GRID_KEYS)))]
 prof = filter.profile_best(res, grid_dict)
@@ -371,7 +372,7 @@ for dim in range(3):
     
     ax2.plot(grid_dict['l'],margs[dim]['z'], c='k', lw=1)
 
-    false_alarm = (~smooth) #| ghost_flags |  (zs<z99s[dim])#<-- or smth
+    false_alarm = [False]*len(ipks)#(~smooth) #| ghost_flags |  (zs<z99s[dim])#<-- or smth
     ax2.axhspan(-z99s[dim], z99s[dim], color='k', alpha=0.1)
     for kk, ipk in enumerate(ipks):
         if false_alarm[kk]:
