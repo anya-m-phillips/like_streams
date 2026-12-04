@@ -166,9 +166,17 @@ def run_fp_experiment(ndraws=15, pls=None): #<-- only works for gd1 orbits for n
 
 
 # %%
-t = members[members['stream']=='GD-1']
-print(len(t))
-t = t[t['p_mem']>0.9] #<-- to first order, idk
+s = members[members['stream']=='GD-1']
+print(len(s))
+clean = (
+    (s["p_mem"] > 0.9)                       # or a threshold read off /null for your purity target
+    & ~s["in_progenitor"]                    # drop the bound cluster (Pal 5, NGC 6397, ...)
+    & (s["dup_flag"] == 0) & ~s["uninf_astrom"] # duplicates; pm error > 1 mas/yr
+    & ~(s["ruwe"] > 1.4)                     # keeps NaN RUWE (SEAPipe/NSS astrometry)
+    & (s['p_thin']>0.5) # remove cocoon?
+)
+
+t = s[clean]
 print(len(t))
 ### fudge
 t['ra_error'] = np.zeros(len(t)) * u.degree
@@ -314,15 +322,16 @@ for key, lim in precision_limits.items():
     print("%-8s err <= %.3g: %i of %i stars pass (%.0f%%)" % (key, lim, n_pass, len(ssc_table), 100*n_pass/len(ssc_table)))
 
 # %%
-z99s, k99s = run_fp_experiment(ndraws=10, pls=precision_limits)
+# z99s, k99s = run_fp_experiment(ndraws=10, pls=precision_limits)
+z99s, k99s = np.loadtxt(repo_path+'/data/fp_experiment_noiseless.txt') #<-- from noiseless data but whatever. 
 # %%
 wprior = 'flat'
 GRID_KEYS = ['phi2','pm_phi1','pm_phi2'] # the dimensions to search. no v_gsr in this data.
 grid_dict = filter.make_grid_dict(ssc_table, phi1_range=None, 
                                   grid_keys=GRID_KEYS,
-                                  wprior=wprior,
-                                  phys_width_max=0.3, 
-                                  n_points=100)
+                                  wprior='log', #<-- sample this in log space, mathematically treat as flat in future computing of the posterior. 
+                                  phys_width_max=0.5, 
+                                  n_points=200)
 
 filter_window_factor = 3. # filter window half-width = filter_window_factor*max(w grid)
 unc=True
@@ -336,7 +345,7 @@ w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prio
 prof = filter.profile_best(res, grid_dict)
  
 # %%
-peaks = filter.rank_smooth_peaks(margs, k=9, tol=0.1) #<-- idk exactly
+peaks = filter.rank_smooth_peaks(margs, k=5, tol=0.1) #<-- idk exactly
 allpeaks = [peaks[d]['peaks'] for d in range(len(GRID_KEYS))]
 ghosts = filter.ghost_flags(margs, grid_dict, res, allpeaks,
                             rerun=True, ssc=ssc_table, uncertainties=unc,
@@ -362,7 +371,7 @@ for dim in range(3):
     
     ax2.plot(grid_dict['l'],margs[dim]['z'], c='k', lw=1)
 
-    false_alarm = ghost_flags | (zs<z99s[dim]) |(~smooth) #| ghost_flags |  (zs<z99s[dim])#<-- or smth
+    false_alarm = (~smooth) #| ghost_flags |  (zs<z99s[dim])#<-- or smth
     ax2.axhspan(-z99s[dim], z99s[dim], color='k', alpha=0.1)
     for kk, ipk in enumerate(ipks):
         if false_alarm[kk]:
@@ -393,5 +402,5 @@ for dim in range(3):
     ax2.set_ylabel(r'$A/\sigma$')
     ax2.set_xlabel(r'$\phi_1$')
 
-    plt.savefig('figures/dr4_%s.pdf'%GRID_KEYS[dim])
+    # plt.savefig('figures/dr4_%s.pdf'%GRID_KEYS[dim])
 # %%

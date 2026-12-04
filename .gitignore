@@ -21,3 +21,6 @@ sweep
 
 # filter docs in progress
 /filter_memo/
+
+# movie snapshots
+/mov/*

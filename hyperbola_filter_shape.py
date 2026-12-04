@@ -148,7 +148,7 @@ def lnL(x, y, params, sigma): #<-- problem of like which direction is sigma goin
 x = np.linspace(-50,50,100)
 y = x
 XY = np.meshgrid(x, y)
-Fs = sampson_distance(XY[0], XY[1], a1=0.0, b2=-0.3, k=80)# #F(XY[0], XY[1], a1=0, b2=0.5, k=2)
+Fs = sampson_distance(XY[0], XY[1], a1=0.0, b2=0.5, k=10)# #F(XY[0], XY[1], a1=0, b2=0.5, k=2)
 params = (0.0, -0.3, 80)
 lnLs=lnL(XY[0], XY[1], params, sigma=.1)
 #extrema

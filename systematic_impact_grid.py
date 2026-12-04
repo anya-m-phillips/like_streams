@@ -104,7 +104,7 @@ def run_fp_experiment(ndraws=15): #<-- only works for gd1 orbits for now, idk.
                                 min_stars=15)
         all_results.append(res)
         margs = [filter.marginal_A(res, grid_dict, k) for k in tqdm(range(len(filter.GRID_KEYS)))] 
-        w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior='log')[0][:,0] for k in tqdm(range(len(filter.GRID_KEYS)))]
+        w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior='flat')[0][:,0] for k in tqdm(range(len(filter.GRID_KEYS)))]
         prof = filter.profile_best(res, grid_dict)
 
         all_margs.append(margs)
@@ -153,8 +153,12 @@ def run_fp_experiment(ndraws=15): #<-- only works for gd1 orbits for now, idk.
 #---------------------------------------------------#
 #   RUN FALSE POSITIVES EXPERIMENT                  #
 #---------------------------------------------------#
-zthresh99s, run99s = run_fp_experiment(ndraws=5) # idk. 
+# zthresh99s, run99s = run_fp_experiment(ndraws=10) # idk. 
+# ### NOW SAVE THESE SO I DON'T HAVE TO RUN THIS AGAIN!!!!! 
+# np.savetxt(repo_path+'/data/fp_experiment_noiseless.txt', np.array([zthresh99s, run99s]), fmt='%.18e', delimiter=' ', newline='\n', header='', footer='', comments='# ', encoding=None)
 
+
+zthresh99s, run99s = np.loadtxt(repo_path+'/data/fp_experiment_noiseless.txt') #<-- 99th percentiles in abs(z), k=peak monotonicity across a section of 10 unperturbed streams. 
 # %%
 prog_tab = Table.read(repo_path+'/data/FINAL_ics_nolmc.csv') #<-- TODO: get this but actual conditions with LMC from vedant. 
 agama.setUnits(length=1, velocity=1, mass=1)   # kpc, km/s, Msun
@@ -446,7 +450,7 @@ def sweep_key(params):
 # with open('sweep', 'wb') as handle:
 #     pickle.dump(sweep_results, handle, protocol=pickle.HIGHEST_PROTOCOL)
 
-with open('sweep', 'rb') as handle:
+with open(repo_path+'/sweep', 'rb') as handle:
     sweep_results = {normalize_key(k): v for k, v in pickle.load(handle).items()}
 
 
@@ -501,7 +505,7 @@ for j, (col, vals) in enumerate(SWEEP.items()):
 
         if run_filter:
             ##### RUN THE FILTER AND EXTRACT LIKELIHOOD PEAKS
-            grid_dict = filter.make_grid_dict(ssc_table, phi1_range=phi1_range)
+            grid_dict = filter.make_grid_dict(ssc_table, phi1_range=phi1_range, wprior='log', n_points=100)
             filter_window_factor = 3. # filter window half-width = filter_window_factor*max(w grid)
             unc=False
 
@@ -510,8 +514,8 @@ for j, (col, vals) in enumerate(SWEEP.items()):
                                     filter_window_factor=filter_window_factor,
                                     min_stars=15)
             # marginalized A values
-            margs = [filter.marginal_A(res, grid_dict, k) for k in tqdm(range(len(filter.GRID_KEYS)))] 
-            w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior='log')[0][:,0] for k in tqdm(range(len(filter.GRID_KEYS)))]
+            margs = [filter.marginal_A(res, grid_dict, k, w_prior='flat') for k in tqdm(range(len(filter.GRID_KEYS)))] 
+            w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior='flat')[0][:,0] for k in tqdm(range(len(filter.GRID_KEYS)))]
             prof = filter.profile_best(res, grid_dict)
 
             # z_thresh = 6
@@ -523,7 +527,7 @@ for j, (col, vals) in enumerate(SWEEP.items()):
 
             ghosts = filter.ghost_flags(margs, grid_dict, res, allpeaks,
                                         rerun=True, ssc=ssc_table, uncertainties=unc,
-                                        w_prior='log'
+                                        w_prior='flat'
                                         )
             ghost_flags = ghosts[dim]['flag']
 
