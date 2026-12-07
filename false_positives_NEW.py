@@ -210,11 +210,11 @@ all_wmeds = []
 all_profs = []
 
 # prog_mass = 1.12e4
-ndraws = 50
+ndraws = 10
 GRID_KEYS = ['phi2','pm_phi1','pm_phi2']
 n_null = len(ssc_table)  # same number of stars as the real GD-1 sample
 phi1_lo, phi1_hi = -50, 50
-for j in range(ndraws):
+for j in range(1):
     # null stream: uniform in phi1, gaussian residuals with the default intrinsic widths
     ssc_table_null = Table()
     ssc_table_null['phi1'] = rng.uniform(phi1_lo, phi1_hi, size=n_null)
@@ -247,8 +247,8 @@ for j in range(ndraws):
                                     grid_keys=GRID_KEYS,
                                     wprior='log', #<-- sample this in log space, mathematically treat as flat in future computing of the posterior. 
                                     phys_width_max=2.5,
-                                    phys_width_min=50*u.pc.to(u.kpc), 
-                                    n_points=100)
+                                    phys_width_min=25*u.pc.to(u.kpc), 
+                                    n_points=200)
 
 
     all_gds.append(grid_dict)
@@ -278,9 +278,10 @@ for j in range(ndraws):
     all_margs.append(margs)
     all_wmeds.append(w_meds)
     all_profs.append(prof)
-
 # %%
-
+fig, ax = plt.subplots()
+ax.plot(grid_dict['l'], prof['A'][:,0]/prof['sig_A'][:,0])
+# %%
 outdir = repo_path+"/data/null/"
 orbit='noise'
 fp_dict = {
@@ -293,15 +294,15 @@ fp_dict = {
 with open(outdir+orbit+"_fps", 'wb') as handle:
     pickle.dump(fp_dict, handle, protocol=pickle.HIGHEST_PROTOCOL)
 
-
+# %%
 with open(outdir+orbit+"_fps", 'rb') as handle:
     fp_dict = pickle.load(handle)
 
-
+all_gds, all_margs, all_wmeds, all_profs = [fp_dict[k] for k in list(fp_dict.keys())]
 
 # %%
-
-
+len(all_margs)
+# %%
 fig, axs = plt.subplots(3, 1,figsize=[4, 16], sharex=True)
 plt.subplots_adjust(wspace=0, hspace=0)
 
@@ -311,7 +312,7 @@ wmeds_per_dim = [[],[],[]]
 
 runs_per_dim = [[],[],[]]
 
-for j in range(ndraws):
+for j in range(len(all_margs)):
     margs_here = all_margs[j]
     grid_dict_here = all_gds[j]
     pkdct = filter.rank_smooth_peaks(margs_here, k=10, tol=0.05)
@@ -334,22 +335,22 @@ for j in range(ndraws):
                      lw=.5, c='k')
         
 # %%
-##### plot of amplitude z-score as a function of what the marginalized width is?
+# ##### plot of amplitude z-score as a function of what the marginalized width is?
 
-fig, axs = plt.subplots(3, 1, figsize=[4, 12], sharex=True)
-plt.subplots_adjust(wspace=0, hspace=0)
-for kk in range(3):
-    axs[kk].scatter(wmeds_per_dim[kk], np.abs(zs_per_dim[kk]), s=1, c='k', alpha=.3)
-    axs[kk].set_ylabel(r'SNR, dim %i' % kk)
-    axs[kk].set_xscale('log')
-axs[-1].set_xlabel('marginalized w (median)')
-# for ax in axs:
-#     ax.set_xscale('log')
+# fig, axs = plt.subplots(3, 1, figsize=[4, 12], sharex=True)
+# plt.subplots_adjust(wspace=0, hspace=0)
+# for kk in range(3):
+#     axs[kk].scatter(wmeds_per_dim[kk], np.abs(zs_per_dim[kk]), s=1, c='k', alpha=.3)
+#     axs[kk].set_ylabel(r'SNR, dim %i' % kk)
+#     axs[kk].set_xscale('log')
+# axs[-1].set_xlabel('marginalized w (median)')
+# # for ax in axs:
+# #     ax.set_xscale('log')
 # %%
 # fig, ax = plt.subplots(figsize=[8,3])
 # ax.scatter(ssc_table_null['phi1'], ssc_table_null['pm_phi1'], s=1, c='k')
 # %%
-fig, ax = plt.subplots()
+# fig, ax = plt.subplots()
 zthresh99s = []
 colors = ['red',
           'orange',
@@ -359,19 +360,18 @@ for k, zs in enumerate(zs_per_dim):
     z99 = np.quantile(np.abs(zs), 0.99)
 
     zthresh99s.append(z99)
-    ax.hist(np.abs(zs), bins=50, histtype='step', color=colors[k])
-    ax.axvline(z99, color=colors[k])
+    # ax.hist(np.abs(zs), bins=50, histtype='step', color=colors[k])
+    # ax.axvline(z99, color=colors[k])
 run99s = []
-fig, ax = plt.subplots()
+# fig, ax = plt.subplots()
 for k, runs in enumerate(runs_per_dim):
     run99 = np.quantile(runs, 0.99)
     run99s.append(run99)
-    ax.hist(np.abs(runs), bins=50, histtype='step', color=colors[k])
-    ax.axvline(run99, color=colors[k], lw=1)
+    # ax.hist(np.abs(runs), bins=50, histtype='step', color=colors[k])
+    # ax.axvline(run99, color=colors[k], lw=1)
 # %%
 np.savetxt(repo_path+"/data/null/noise_thresh.txt", np.array([zthresh99s, run99s]), fmt='%.18e', delimiter=' ', newline='\n', header='', footer='', comments='# ', encoding=None)
 # %%
-
 z99s, k99s = np.loadtxt(repo_path+"/data/null/noise_thresh.txt")
 
 # %%
@@ -380,12 +380,12 @@ z99s, k99s = np.loadtxt(repo_path+"/data/null/noise_thresh.txt")
 #------------------------------------------#
 wprior = 'flat'
 GRID_KEYS = ['phi2','pm_phi1','pm_phi2'] # the dimensions to search. no v_gsr in this data.
-grid_dict = filter.make_grid_dict(ssc_table, phi1_range=None, 
+grid_dict = filter.make_grid_dict(ssc_table, phi1_range=[-100,30], 
                                   grid_keys=GRID_KEYS,
                                   wprior='log', #<-- sample this in log space, mathematically treat as flat in future computing of the posterior. 
                                   phys_width_max=2.5,
-                                  phys_width_min=50*u.pc.to(u.kpc), 
-                                  n_points=100)
+                                  phys_width_min=25*u.pc.to(u.kpc), 
+                                  n_points=200)
 
 filter_window_factor = 3. # filter window half-width = filter_window_factor*max(w grid)
 unc=True
@@ -393,7 +393,7 @@ unc=True
 res = filter.gridsearch(grid_dict, ssc_table, uncertainties=unc,
                         filter_window_factor=filter_window_factor,
                         precision_limits=precision_limits,
-                        min_stars=200, keys=GRID_KEYS)
+                        min_stars=15, keys=GRID_KEYS)
 margs = [filter.marginal_A(res, grid_dict, k, w_prior=wprior) for k in tqdm(range(len(GRID_KEYS)))] 
 w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior=wprior)[0][:,0] for k in tqdm(range(len(GRID_KEYS)))]
 prof = filter.profile_best(res, grid_dict)
@@ -425,7 +425,7 @@ for dim in range(3):
     
     ax2.plot(grid_dict['l'],margs[dim]['z'], c='k', lw=1)
 
-    false_alarm = (zs<z99s[dim]) | ghost_flags#(~smooth) #| ghost_flags |  #<-- or smth
+    false_alarm = (zs<2.5) | ghost_flags #z99s[dim]) | ghost_flags#(~smooth) #| ghost_flags |  #<-- or smth
     ax2.axhspan(-z99s[dim], z99s[dim], color='k', alpha=0.1)
     for kk, ipk in enumerate(ipks):
         if false_alarm[kk]:
@@ -447,12 +447,173 @@ for dim in range(3):
                                         window_width, uncertainties=unc,
                                         precision_limits=None)
 
-        xx = np.linspace(l_pk - (window_width/10), l_pk+(window_width/10), 400)
+        xx = np.linspace(l_pk - (window_width/5), l_pk+(window_width/5), 400)
         ax.plot(xx, filter.generic_signal(xx, A_pk, w_pk, l_pk, m_pk, b_pk), 
                 c='mediumseagreen',# if kk==zmax_idx else 'salmon', 
-                lw=3)# if kk==zmax_idx else 1)       
+                lw=2)# if kk==zmax_idx else 1)       
         # ax.set_xlim(-40,-20)     
     ax.set_ylabel(labels[dim])
     ax2.set_ylabel(r'$A/\sigma$')
     ax2.set_xlabel(r'$\phi_1$')
+
+    # plt.savefig("figures/dr4_%s.pdf"%GRID_KEYS[dim])
+# %%
+
+fig, ax = plt.subplots()
+ax.plot(grid_dict['l'], prof['A'][:,2])#/prof['sig_A'][:,2])
+
+# %%
+# for all of the peaks plot best amps and widths --
+dim=2
+fig, ax = plt.subplots()
+ax.scatter(w_meds[dim], margs[dim]['z'])
+ax.set_xscale('log')
+# fig, axs = plt.subplots(3, 1, figsize=[4, 12], sharex=True)
+# plt.subplots_adjust(wspace=0, hspace=0)
+# for kk in range(3):
+#     axs[kk].scatter(wmeds_per_dim[kk], np.abs(zs_per_dim[kk]), s=1, c='k', alpha=.3)
+#     axs[kk].set_ylabel(r'SNR, dim %i' % kk)
+#     axs[kk].set_xscale('log')
+# axs[-1].set_xlabel('marginalized w (median)')
+# # for ax in axs:
+# #     ax.set_xscale('log')
+
+
+
+# %%
+### AT A CHOSEN PEAK WITH |z| ABOVE THE SNR THRESHOLD, PLOT JOINT POSTERIORS:
+corner_key = 'pm_phi1'     # which dimension: 'phi2', 'pm_phi1', 'pm_phi2', 'v_gsr'
+peak_idx = 1               # which peak passing the z99 test, ordered left -> right in l (0 = leftmost, -1 = rightmost)
+corner_w_prior = 'flat'    # w prior for the posterior (margs above were made with 'flat')
+w_lo = None #min(grid_dict['w'])                 # lower limit of the w axis [deg]
+n_samples = 200000
+rng = np.random.default_rng(0)
+
+kc = filter._res_keys(res).index(corner_key)
+
+# --- SNR test: keep peaks with |z| > z99s[kc], then take the leftmost survivor
+pk_c = filter.rank_smooth_peaks(margs, k=k99s[kc], tol=0.1)
+ipks_c = np.asarray(pk_c[kc]['peaks'])
+ok = np.abs(margs[kc]['z'][ipks_c]) > z99s[kc]
+
+if not ok.any():
+    raise RuntimeError('no peak in %s has |z| > %.2f' % (corner_key, z99s[kc]))
+
+cand = ipks_c[ok]
+cand = cand[np.argsort(grid_dict['l'][cand])]   # sort good peaks left -> right in l
+for ii, ip in enumerate(cand):
+    print('  [%i] l = %.2f deg, z = %+.2f' % (ii, grid_dict['l'][ip], margs[kc]['z'][ip]))
+
+il_c = cand[peak_idx]
+
+l_c = grid_dict['l'][il_c]
+print('%s: using good peak [%i] at l = %.2f deg (z = %+.2f), of %i good peaks'
+      % (corner_key, peak_idx, l_c, margs[kc]['z'][il_c], ok.sum()))
+
+# --- full (A, m, b) covariance at each (w, sig): rebuild the 3x3 normal matrix
+# F = [u, xc, 1]^T diag(1/s2) [u, xc, 1] on the same stars gridsearch used
+w_ax = np.asarray(grid_dict['w'], dtype=float)
+sig_ax = filter._sig_grid(grid_dict, corner_key).astype(float)
+n_w, n_s = len(w_ax), len(sig_ax)
+xw, yw, ew = filter._window_data(ssc_table, corner_key, l_c, res['window_width'],
+                                 uncertainties=unc)
+xc = xw - l_c
+ivar = 1.0 / (sig_ax[:, None]**2 + ew[None, :]**2)              # (n_s, n_star)
+u_ = filter.generic_signal(xc[None, :], 1.0, w_ax[:, None])       # (n_w, n_star)
+Suu, Sux, Su1 = u_**2 @ ivar.T, u_ @ (ivar*xc).T, u_ @ ivar.T       # (n_w, n_s)
+Sxx, Sx1, S11 = ivar @ xc**2, ivar @ xc, ivar.sum(axis=1)        # (n_s,)
+F = np.empty((n_w, n_s, 3, 3))
+F[..., 0, 0], F[..., 0, 1], F[..., 0, 2] = Suu, Sux, Su1
+F[..., 1, 0], F[..., 2, 0] = Sux, Su1
+F[..., 1, 1], F[..., 1, 2] = Sxx[None, :], Sx1[None, :]
+F[..., 2, 1], F[..., 2, 2] = Sx1[None, :], S11[None, :]
+
+mu = np.stack([res[n][il_c, :, :n_s, kc] for n in ('A_hat', 'm_hat', 'b_hat')], axis=-1)  # (n_w, n_s, 3)
+W = np.exp(filter.mixture_weights(res, grid_dict, kc, w_prior=corner_w_prior)[il_c, :, :n_s])
+good = np.isfinite(W) & np.all(np.isfinite(mu), axis=-1) & (W > 0)
+cov = np.full_like(F, np.nan)
+cov[good] = np.linalg.inv(F[good])
+# sanity check against gridsearch: sqrt(cov_AA) should be res['sig_A']
+sigA_res = res['sig_A'][il_c, :, :n_s, kc]
+print('max |sqrt(cov_AA)/sig_A - 1| = %.2e'
+      % np.nanmax(np.abs(np.sqrt(cov[good][:, 0, 0]) / sigA_res[good] - 1)))
+
+# --- sample the mixture: pick (w, sig) by weight, then (A, m, b) from its gaussian.
+# sig is summed over (marginalised) by just dropping it.
+p_comp = np.where(good, W, 0.0).ravel()
+p_comp /= p_comp.sum()
+j = rng.choice(len(p_comp), size=n_samples, p=p_comp)
+iw_s, is_s = np.unravel_index(j, (n_w, n_s))
+chol = np.zeros_like(F)
+chol[good] = np.linalg.cholesky(cov[good])
+draws = mu[iw_s, is_s] + np.einsum('nij,nj->ni', chol[iw_s, is_s], rng.standard_normal((n_samples, 3)))
+samples = {'A': draws[:, 0], 'w': w_ax[iw_s], 'm': draws[:, 1], 'b': draws[:, 2]}
+
+# --- corner plot. w is discrete, so its bins are the grid cells (geometric midpoints)
+sym = filter.SYMBOLS[corner_key]
+unit = filter.YLABELS[corner_key].split('[')[-1].rstrip(']')
+labels = {'A': r'$A_{%s}$ [%s]' % (sym, unit), 'w': r'$w$ [deg]',
+          'm': r'$m_{%s}$ [%s/deg]' % (sym, unit), 'b': r'$b_{%s}$ [%s]' % (sym, unit)}
+names = ['A', 'w', 'm', 'b']
+w_sorted = np.sort(w_ax)
+w_mid = np.sqrt(w_sorted[1:] * w_sorted[:-1])
+w_edges = np.concatenate([[w_sorted[0]**2 / w_mid[0]], w_mid, [w_sorted[-1]**2 / w_mid[-1]]])
+
+def _edges(name, nb=50):
+    if name == 'w':
+        return w_edges
+    lo, hi = np.percentile(samples[name], [0.1, 99.9])
+    return np.linspace(lo, hi, nb + 1)
+edges = {n: _edges(n) for n in names}
+
+# 50th percentile of each 1-d marginal. A, m, b from the samples; w from
+# marginal_quantiles (cdf interpolated between grid values, so it isn't snapped
+# to a grid point the way a sample median of a discrete w would be)
+med = {n: np.median(samples[n]) for n in ('A', 'm', 'b')}
+med['w'] = filter.marginal_quantiles(res, grid_dict, kc, keep='w', q=(0.5,),
+                                     w_prior=corner_w_prior)[0][il_c, 0]
+
+nd = len(names)
+fig, axs = plt.subplots(nd, nd, figsize=(2.4*nd, 2.4*nd))
+for r in range(nd):
+    for c in range(nd):
+        ax = axs[r, c]
+        nx, ny = names[c], names[r]
+        if c > r:
+            ax.axis('off')
+            continue
+        if r == c:
+            ax.hist(samples[nx], bins=edges[nx], density=True, histtype='step', color='k')
+            ax.axvline(med[nx], color='tomato', lw=1)
+            ax.set_yticks([])
+        else:
+            H, xe, ye = np.histogram2d(samples[nx], samples[ny], bins=[edges[nx], edges[ny]])
+            ax.pcolormesh(xe, ye, H.T, cmap='Greys', rasterized=True)
+            ax.axvline(med[nx], color='tomato', lw=0.8)
+            ax.axhline(med[ny], color='tomato', lw=0.8)
+            ax.plot(med[nx], med[ny], 's', color='tomato', ms=3)
+            if ny == 'w':
+                ax.set_yscale('log')
+                ax.set_ylim(w_lo, w_edges[-1])
+        if nx == 'w':
+            ax.set_xscale('log')
+            ax.set_xlim(w_lo, w_edges[-1])
+        # which='both': log (w) axes put labels on minor ticks too, which
+        # set_xticklabels([]) and a plain tick_params(labelsize=...) miss
+        if r == nd - 1:
+            ax.set_xlabel(labels[nx], fontsize=10)
+        else:
+            ax.tick_params(axis='x', which='both', labelbottom=False)
+        if c == 0 and r > 0:
+            ax.set_ylabel(labels[ny], fontsize=10)
+        elif c != r:
+            ax.tick_params(axis='y', which='both', labelleft=False)
+        ax.tick_params(which='both', labelsize=7)
+fig.suptitle(r'$%s$: joint posterior at $l = %.2f^\circ$ ($z = %+.1f$), $\sigma_{\rm stream}$ marginalised'
+             % (sym, l_c, margs[kc]['z'][il_c]) + '\nred: marginal medians',
+             fontsize=10)
+fig.subplots_adjust(hspace=0.08, wspace=0.08)
+# %%
+import astropy.units as u
+(50*u.pc.to(u.kpc) / 8.5) *u.radian.to(u.degree)
 # %%
