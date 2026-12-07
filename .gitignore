@@ -24,3 +24,6 @@ sweep
 
 # movie snapshots
 /mov/*
+
+# large unperturbed stream mocks
+/data/null/*

@@ -47,122 +47,122 @@ with h5py.File(file, 'r') as f:
     streams = Table(f['streams'][:])   # 17 rows
     attrs   = dict(f.attrs)            # catalog metadata (clean_rule, threshold_rule, version, ...)
 # %%
-def run_fp_experiment(ndraws=15, pls=None): #<-- only works for gd1 orbits for now, idk. 
-    orbit='gd1'
+# def run_fp_experiment(ndraws=15, pls=None): #<-- only works for gd1 orbits for now, idk. 
+#     orbit='gd1'
 
-    perturber_dict = {
-        "mass":5e1,
-        "scaleRadius":0.5,
-        "truncationRadius":0.5,
-        "b":1000000000000, # unprofessional.
-        "v": 10000000000, # unprofessional.
-        "t_impact":0.05 / tse.timeUnitGyr,
-        'phi1_today':20,
-        'b_trl':np.array([0,0,1]),
-        'v_trl':np.array([1/np.sqrt(2),1/np.sqrt(2),0]),
-        'ramp_frac':0.1 # idk
-    }
+#     perturber_dict = {
+#         "mass":5e1,
+#         "scaleRadius":0.5,
+#         "truncationRadius":0.5,
+#         "b":1000000000000, # unprofessional.
+#         "v": 10000000000, # unprofessional.
+#         "t_impact":0.05 / tse.timeUnitGyr,
+#         'phi1_today':20,
+#         'b_trl':np.array([0,0,1]),
+#         'v_trl':np.array([1/np.sqrt(2),1/np.sqrt(2),0]),
+#         'ramp_frac':0.1 # idk
+#     }
 
-    print("generating well-sampled unperturbed steram")
-    pert_dict_out = tse.gen_perturbed_stream(orbit,
-                                            perturber_dict,
-                                            fname=None,
-                                            Nstars=100000, #<-- since I'm submitting as an array, idrc about making this a little slow...
-                                            save=False, outdir=None,
-                                            # outdir=OUTDIR+'%s/'%orbit,
-                                            mass_loss=True, tdis_gyr=0.1
-                                            )
+#     print("generating well-sampled unperturbed steram")
+#     pert_dict_out = tse.gen_perturbed_stream(orbit,
+#                                             perturber_dict,
+#                                             fname=None,
+#                                             Nstars=100000, #<-- since I'm submitting as an array, idrc about making this a little slow...
+#                                             save=False, outdir=None,
+#                                             # outdir=OUTDIR+'%s/'%orbit,
+#                                             mass_loss=True, tdis_gyr=0.1
+#                                             )
 
-    rng = np.random.default_rng(42)
+#     rng = np.random.default_rng(42)
 
-    stars_w, prog_w = pert_dict_out['stars_w'], pert_dict_out['prog_w'] #<-- eventually this will be something that I just get from Lucas. 
-    pot_total = None
-    prog_mass = 1.2e4
+#     stars_w, prog_w = pert_dict_out['stars_w'], pert_dict_out['prog_w'] #<-- eventually this will be something that I just get from Lucas. 
+#     pot_total = None
+#     prog_mass = 1.2e4
 
-    print("running the filter over %i draws"%ndraws)
-    all_results = []
-    all_gds = []
-    all_margs = []
-    all_wmeds = []
-    all_profs = []
-    for j in range(ndraws):
-        stars_w_sub = rng.choice(stars_w, size=10000, replace=False, axis=0)
-        ssc_table, streamframe, track = inputs.inputs_galactocentric(stars_w_sub, prog_w, 
-                                                                    potential=pot_total, 
-                                                                    distance=None, #kpc
-                                                                    stream_frame=gc.GD1Koposov10,
-                                                                    subtract_orbit=True,
-                                                                    Glim=22, m_pop=prog_mass) 
-        print(len(ssc_table))
-        phi1_range = (-100, -50)
-        grid_dict = filter.make_grid_dict(ssc_table, 
-                                                    phi1_range=phi1_range,
-                                                    phys_width_max=0.3,
-                                                    wprior='log', #<-- need to figure out later whether this matters ! ! ! 
-                                                    n_points=100)
+#     print("running the filter over %i draws"%ndraws)
+#     all_results = []
+#     all_gds = []
+#     all_margs = []
+#     all_wmeds = []
+#     all_profs = []
+#     for j in range(ndraws):
+#         stars_w_sub = rng.choice(stars_w, size=10000, replace=False, axis=0)
+#         ssc_table, streamframe, track = inputs.inputs_galactocentric(stars_w_sub, prog_w, 
+#                                                                     potential=pot_total, 
+#                                                                     distance=None, #kpc
+#                                                                     stream_frame=gc.GD1Koposov10,
+#                                                                     subtract_orbit=True,
+#                                                                     Glim=22, m_pop=prog_mass) 
+#         print(len(ssc_table))
+#         phi1_range = (-100, -50)
+#         grid_dict = filter.make_grid_dict(ssc_table, 
+#                                                     phi1_range=phi1_range,
+#                                                     phys_width_max=0.3,
+#                                                     wprior='log', #<-- need to figure out later whether this matters ! ! ! 
+#                                                     n_points=100)
 
-        all_gds.append(grid_dict)
+#         all_gds.append(grid_dict)
 
-        precision_limits=pls
-        for key, lim in precision_limits.items():
-            n_pass = np.sum(filter.obs_limit(ssc_table, key, precision_limit=lim))
-            print("%-8s err <= %.3g: %i of %i stars pass (%.0f%%)" % (key, lim, n_pass, len(ssc_table), 100*n_pass/len(ssc_table)))
+#         precision_limits=pls
+#         for key, lim in precision_limits.items():
+#             n_pass = np.sum(filter.obs_limit(ssc_table, key, precision_limit=lim))
+#             print("%-8s err <= %.3g: %i of %i stars pass (%.0f%%)" % (key, lim, n_pass, len(ssc_table), 100*n_pass/len(ssc_table)))
 
 
-        # filter grid search
-        unc=True
-        print("draw %i:"%j)
-        res = filter.gridsearch(grid_dict, ssc_table, uncertainties=unc,
-                                filter_window_factor=3,
-                                min_stars=15, precision_limits = pls)
-        all_results.append(res)
-        margs = [filter.marginal_A(res, grid_dict, k) for k in tqdm(range(len(filter.GRID_KEYS)))] 
-        w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior='log')[0][:,0] for k in tqdm(range(len(filter.GRID_KEYS)))]
-        prof = filter.profile_best(res, grid_dict)
+#         # filter grid search
+#         unc=True
+#         print("draw %i:"%j)
+#         res = filter.gridsearch(grid_dict, ssc_table, uncertainties=unc,
+#                                 filter_window_factor=3,
+#                                 min_stars=15, precision_limits = pls)
+#         all_results.append(res)
+#         margs = [filter.marginal_A(res, grid_dict, k) for k in tqdm(range(len(filter.GRID_KEYS)))] 
+#         w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior='log')[0][:,0] for k in tqdm(range(len(filter.GRID_KEYS)))]
+#         prof = filter.profile_best(res, grid_dict)
 
-        all_margs.append(margs)
-        all_wmeds.append(w_meds)
-        all_profs.append(prof)
+#         all_margs.append(margs)
+#         all_wmeds.append(w_meds)
+#         all_profs.append(prof)
    
-    print("retrieving null thresholds in unpertrubed region. ")
-    zs_per_dim = [[],[],[],[]]
+#     print("retrieving null thresholds in unpertrubed region. ")
+#     zs_per_dim = [[],[],[],[]]
 
 
-    runs_per_dim = [[],[],[],[]]
+#     runs_per_dim = [[],[],[],[]]
 
-    for j in range(ndraws):
-        margs_here = all_margs[j]
-        grid_dict_here = all_gds[j]
-        pkdct = filter.rank_smooth_peaks(margs_here, k=10, tol=0.1)
+#     for j in range(ndraws):
+#         margs_here = all_margs[j]
+#         grid_dict_here = all_gds[j]
+#         pkdct = filter.rank_smooth_peaks(margs_here, k=10, tol=0.1)
 
-        for kk in range(4):
-            dim=kk
-            selection = grid_dict_here['l']<=-55
-            zs_per_dim[dim]+=list(margs_here[dim]['z'][selection])
-
-
-            ### ALSO WANT THE DISTRIBUTION OF PEAK 'k' values. 
-            nleft, nright = pkdct[dim]['n_left'], pkdct[dim]['n_right']
-            ipks = pkdct[dim]['peaks']
-            ls = grid_dict_here['l'][ipks]
-            sel = ls<=-55
-            runs_per_dim[dim]+=list(nleft[sel])
-            runs_per_dim[dim]+=list(nright[sel])
-
-    zthresh99s = []
-    for k, zs in enumerate(zs_per_dim):
-        z99 = np.nanquantile(np.abs(zs), 0.99)
-        print(zs)
-        zthresh99s.append(z99)
+#         for kk in range(4):
+#             dim=kk
+#             selection = grid_dict_here['l']<=-55
+#             zs_per_dim[dim]+=list(margs_here[dim]['z'][selection])
 
 
-    run99s = []
-    for k, runs in enumerate(runs_per_dim):
-        run99 = np.quantile(runs, 0.99)
-        run99s.append(run99)
+#             ### ALSO WANT THE DISTRIBUTION OF PEAK 'k' values. 
+#             nleft, nright = pkdct[dim]['n_left'], pkdct[dim]['n_right']
+#             ipks = pkdct[dim]['peaks']
+#             ls = grid_dict_here['l'][ipks]
+#             sel = ls<=-55
+#             runs_per_dim[dim]+=list(nleft[sel])
+#             runs_per_dim[dim]+=list(nright[sel])
+
+#     zthresh99s = []
+#     for k, zs in enumerate(zs_per_dim):
+#         z99 = np.nanquantile(np.abs(zs), 0.99)
+#         print(zs)
+#         zthresh99s.append(z99)
 
 
-    return zthresh99s, run99s
+#     run99s = []
+#     for k, runs in enumerate(runs_per_dim):
+#         run99 = np.quantile(runs, 0.99)
+#         run99s.append(run99)
+
+
+#     return zthresh99s, run99s
 
 
 # %%
@@ -310,7 +310,7 @@ for key in ['phi2', 'pm_phi1', 'pm_phi2']:
     ssc_table[key] = ssc_table[key+'_noised']
 # %%
 fig, ax = plt.subplots(figsize=[8,2])
-ax.scatter(ssc_table['phi1'], ssc_table['pm_phi2'], c='k', s=1)
+ax.scatter(ssc_table['phi1'], ssc_table['pm_phi1'], c=ssc_table['pm_phi1_err'], s=10)
 # %%
 #### precision cuts. obs_limit keeps stars with <key>_err <= limit. the defaults
 # (filter.PRECISION_REQUIREMENTS_DICT) were tuned for the mocks; adjust here for real data.
@@ -323,16 +323,21 @@ for key, lim in precision_limits.items():
 
 # %%
 # z99s, k99s = run_fp_experiment(ndraws=10, pls=precision_limits)
-z99s, k99s = np.loadtxt(repo_path+'/data/fp_experiment_noiseless.txt') #<-- from noiseless data but whatever. 
+# z99s, k99s = np.loadtxt(repo_path+'/data/fp_experiment_noiseless.txt') #<-- from noiseless data but whatever. 
+z99s, k99s = np.loadtxt(repo_path+"/data/null/gd1thresh.txt")
+# %%
+
+(2/8.5) * u.radian.to(u.degree)
+
 # %%
 wprior = 'flat'
 GRID_KEYS = ['phi2','pm_phi1','pm_phi2'] # the dimensions to search. no v_gsr in this data.
 grid_dict = filter.make_grid_dict(ssc_table, phi1_range=None, 
                                   grid_keys=GRID_KEYS,
                                   wprior='log', #<-- sample this in log space, mathematically treat as flat in future computing of the posterior. 
-                                  phys_width_max=1.,
-                                  phys_width_min=100*u.pc.to(u.kpc), 
-                                  n_points=150)
+                                  phys_width_max=2.,
+                                  phys_width_min=50*u.pc.to(u.kpc), 
+                                  n_points=100)
 
 filter_window_factor = 3. # filter window half-width = filter_window_factor*max(w grid)
 unc=True
@@ -341,7 +346,7 @@ res = filter.gridsearch(grid_dict, ssc_table, uncertainties=unc,
                         filter_window_factor=filter_window_factor,
                         precision_limits=precision_limits,
                         min_stars=200, keys=GRID_KEYS)
-margs = [filter.marginal_A(res, grid_dict, k) for k in tqdm(range(len(GRID_KEYS)))] 
+margs = [filter.marginal_A(res, grid_dict, k, w_prior=wprior) for k in tqdm(range(len(GRID_KEYS)))] 
 w_meds = [filter.marginal_quantiles(res, grid_dict, k, keep='w', q=[0.5], w_prior=wprior)[0][:,0] for k in tqdm(range(len(GRID_KEYS)))]
 prof = filter.profile_best(res, grid_dict)
  
@@ -372,7 +377,7 @@ for dim in range(3):
     
     ax2.plot(grid_dict['l'],margs[dim]['z'], c='k', lw=1)
 
-    false_alarm = [False]*len(ipks)#(~smooth) #| ghost_flags |  (zs<z99s[dim])#<-- or smth
+    false_alarm = (zs<z99s[dim]) | ghost_flags#(~smooth) #| ghost_flags |  #<-- or smth
     ax2.axhspan(-z99s[dim], z99s[dim], color='k', alpha=0.1)
     for kk, ipk in enumerate(ipks):
         if false_alarm[kk]:
@@ -394,10 +399,10 @@ for dim in range(3):
                                         window_width, uncertainties=unc,
                                         precision_limits=None)
 
-        xx = np.linspace(l_pk - window_width, l_pk+window_width, 400)
+        xx = np.linspace(l_pk - (window_width/10), l_pk+(window_width/10), 400)
         ax.plot(xx, filter.generic_signal(xx, A_pk, w_pk, l_pk, m_pk, b_pk), 
                 c='mediumseagreen',# if kk==zmax_idx else 'salmon', 
-                lw=3)# if kk==zmax_idx else 1)       
+                lw=1)# if kk==zmax_idx else 1)       
         # ax.set_xlim(-40,-20)     
     ax.set_ylabel(labels[dim])
     ax2.set_ylabel(r'$A/\sigma$')
