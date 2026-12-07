@@ -65,7 +65,7 @@ def make_grid_dict(ssc_table, phi1_range=None,
 
     """
 
-    lo, hi = np.quantile(ssc_table['phi1'], [0.05,0.95])
+    lo, hi = np.quantile(ssc_table['phi1'], [0.01,0.99])
     stream_length = hi-lo
     if stream_length>200:
         lo, hi=-100,100
@@ -97,8 +97,8 @@ def make_grid_dict(ssc_table, phi1_range=None,
 
     # d_phi1 = stream_length/100
     d_phi1 = wmin #<-- ensure we actually are resolving the minimum signal width (?) 
-    lo+=wmax
-    hi-=wmax
+    # lo+=wmax
+    # hi-=wmax
     loc_grid = np.arange(lo, hi, d_phi1) # degree increments. 
     # loc_grid = np.arange(-80, -40, d_phi1)
 

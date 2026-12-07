@@ -201,7 +201,32 @@ for key in ['phi2', 'pm_phi1', 'pm_phi2']:
 
 
 # %%
-rng = np.random.default_rng(42)
+
+def binned_wmean(phi1, x, xerr, edges):
+    """Inverse-variance weighted mean of x in phi1 bins, with its uncertainty.
+    The error is the weighted standard deviation / sqrt(N_eff), so it includes the
+    intrinsic scatter as well as the measurement errors (1/sqrt(sum w) alone would leave
+    the intrinsic scatter out)."""
+    phi1, x, xerr = np.asarray(phi1), np.asarray(x), np.asarray(xerr)
+    w = 1 / xerr**2
+    sum_w   = binned_statistic(phi1, w,      statistic='sum', bins=edges).statistic
+    sum_wx  = binned_statistic(phi1, w*x,    statistic='sum', bins=edges).statistic
+    sum_wxx = binned_statistic(phi1, w*x**2, statistic='sum', bins=edges).statistic
+    sum_ww  = binned_statistic(phi1, w**2,   statistic='sum', bins=edges).statistic
+    count   = binned_statistic(phi1, x,      statistic='count', bins=edges).statistic
+    center  = binned_statistic(phi1, phi1,   statistic='median', bins=edges).statistic
+
+    mean = sum_wx / sum_w
+    wvar = sum_wxx / sum_w - mean**2          # weighted variance within the bin
+    n_eff = sum_w**2 / sum_ww                 # effective number of stars
+    err = np.sqrt(np.clip(wvar, 0, None) / n_eff)
+    return center, mean, err, count
+
+#%%
+np.random.randint(len(ssc_table))
+
+# %%
+rng = np.random.default_rng(np.random.randint(10000))
 
 all_results = []
 all_gds = []
@@ -209,15 +234,14 @@ all_margs = []
 all_wmeds = []
 all_profs = []
 
-# prog_mass = 1.12e4
 ndraws = 10
 GRID_KEYS = ['phi2','pm_phi1','pm_phi2']
 n_null = len(ssc_table)  # same number of stars as the real GD-1 sample
-phi1_lo, phi1_hi = -50, 50
+# phi1_lo, phi1_hi = -50, 50
 for j in range(1):
     # null stream: uniform in phi1, gaussian residuals with the default intrinsic widths
     ssc_table_null = Table()
-    ssc_table_null['phi1'] = rng.uniform(phi1_lo, phi1_hi, size=n_null)
+    ssc_table_null['phi1'] = ssc_table['phi1'] # rng.uniform(phi1_lo, phi1_hi, size=n_null) 
     ssc_table_null['distance'] = np.full(n_null, D_GD1.to_value(u.kpc))
     for key in GRID_KEYS:
         ssc_table_null[key] = rng.normal(0, filter.streamwidths_test[key], size=n_null)
@@ -233,27 +257,47 @@ for j in range(1):
         ssc_table_null[key+'_noised'] = ssc_table_null[key] + ssc_table_null[key+'_noise']
 
 
-    # fig, ax = plt.subplots()
-    # ax.scatter(ssc_table_null['phi1'], ssc_table['pm_phi1'])
-    # ax.scatter(ssc_table_null['phi1'], ssc_table['pm_phi1_noised'], c='k', s=1)
+    # ---- bin null and real stars along phi1 in the same equal-count bins ----
+    # edges are quantiles of the real phi1, so each bin holds ~len(ssc_table)/n_bins stars
+    # (the null reuses the real phi1 values, so its bins have the same counts).
+    n_bins = 30
+    pm_key = 'pm_phi1'
+    # phi1_edges = np.quantile(np.asarray(ssc_table['phi1']), np.linspace(0, 1, n_bins+1))
+    phi1_edges = np.arange(-85, 15, 2)
+
+    null_c, null_mean, null_err, null_n = binned_wmean(ssc_table_null['phi1'],
+                                                       ssc_table_null[pm_key+'_noised'],
+                                                       ssc_table_null[pm_key+'_err'], phi1_edges)
+    real_c, real_mean, real_err, real_n = binned_wmean(ssc_table['phi1'],
+                                                       ssc_table[pm_key+'_noised'],
+                                                       ssc_table[pm_key+'_err'], phi1_edges)
+    print("stars per bin (real):", real_n.astype(int))
+
+    fig, axs = plt.subplots(2,1,figsize=[8,6],sharex=True, sharey=True)
+    plt.subplots_adjust(hspace=0, wspace=0)
+    axs[0].errorbar(null_c, null_mean, yerr=null_err, fmt='o', c='k', ms=3, capsize=2)
+    axs[1].errorbar(real_c, real_mean, yerr=real_err, fmt='o', c='k', ms=3, capsize=2)
+    for ax, lab in zip(axs, ['null', 'GD-1']):
+        ax.axhline(0, c='gray', lw=0.5, ls='--')
+        ax.text(0.02, 0.9, lab, transform=ax.transAxes)
+        ax.set_ylabel(r'$\Delta\mu_{\phi_1}$ [mas/yr]' if pm_key == 'pm_phi1' else r'$\Delta\mu_{\phi_2}$ [mas/yr]')
+    axs[1].set_xlabel(r'$\phi_1$ [deg]')
 
 
+
+# %%
     phi1_range = None #(-80, -60)
 
 
-
     grid_dict = filter.make_grid_dict(ssc_table_null, 
-                                      phi1_range=None, 
+                                    #   phi1_range=(-100,10), 
                                     grid_keys=GRID_KEYS,
                                     wprior='log', #<-- sample this in log space, mathematically treat as flat in future computing of the posterior. 
                                     phys_width_max=2.5,
                                     phys_width_min=25*u.pc.to(u.kpc), 
                                     n_points=200)
-
-
     all_gds.append(grid_dict)
 
-    # filter grid search
 
     precision_limits = {'phi2': 500 * u.microarcsecond.to(u.deg),  # deg
                         'pm_phi1': 0.2,                             # mas/yr
@@ -380,12 +424,13 @@ z99s, k99s = np.loadtxt(repo_path+"/data/null/noise_thresh.txt")
 #------------------------------------------#
 wprior = 'flat'
 GRID_KEYS = ['phi2','pm_phi1','pm_phi2'] # the dimensions to search. no v_gsr in this data.
-grid_dict = filter.make_grid_dict(ssc_table, phi1_range=[-100,30], 
+grid_dict = filter.make_grid_dict(ssc_table, #phi1_range=[-100,30], 
+                                  phi1_range=[5,10],
                                   grid_keys=GRID_KEYS,
                                   wprior='log', #<-- sample this in log space, mathematically treat as flat in future computing of the posterior. 
                                   phys_width_max=2.5,
-                                  phys_width_min=25*u.pc.to(u.kpc), 
-                                  n_points=200)
+                                  phys_width_min=5*u.pc.to(u.kpc), 
+                                  n_points=400)
 
 filter_window_factor = 3. # filter window half-width = filter_window_factor*max(w grid)
 unc=True
@@ -428,6 +473,8 @@ for dim in range(3):
     false_alarm = (zs<2.5) | ghost_flags #z99s[dim]) | ghost_flags#(~smooth) #| ghost_flags |  #<-- or smth
     ax2.axhspan(-z99s[dim], z99s[dim], color='k', alpha=0.1)
     for kk, ipk in enumerate(ipks):
+        if kk>0:
+            continue
         if false_alarm[kk]:
             continue
 
@@ -460,13 +507,13 @@ for dim in range(3):
 # %%
 
 fig, ax = plt.subplots()
-ax.plot(grid_dict['l'], prof['A'][:,2])#/prof['sig_A'][:,2])
+ax.plot(grid_dict['l'], prof['A'][:,0]/prof['sig_A'][:,0])
 
 # %%
 # for all of the peaks plot best amps and widths --
-dim=2
+dim=1
 fig, ax = plt.subplots()
-ax.scatter(w_meds[dim], margs[dim]['z'])
+ax.scatter(w_meds[dim], margs[dim]['q'][:,1], c=grid_dict['l'])
 ax.set_xscale('log')
 # fig, axs = plt.subplots(3, 1, figsize=[4, 12], sharex=True)
 # plt.subplots_adjust(wspace=0, hspace=0)
@@ -483,7 +530,7 @@ ax.set_xscale('log')
 # %%
 ### AT A CHOSEN PEAK WITH |z| ABOVE THE SNR THRESHOLD, PLOT JOINT POSTERIORS:
 corner_key = 'pm_phi1'     # which dimension: 'phi2', 'pm_phi1', 'pm_phi2', 'v_gsr'
-peak_idx = 1               # which peak passing the z99 test, ordered left -> right in l (0 = leftmost, -1 = rightmost)
+peak_idx = 0               # which peak passing the z99 test, ordered by |z| (0 = highest |z|, -1 = lowest)
 corner_w_prior = 'flat'    # w prior for the posterior (margs above were made with 'flat')
 w_lo = None #min(grid_dict['w'])                 # lower limit of the w axis [deg]
 n_samples = 200000
@@ -491,7 +538,7 @@ rng = np.random.default_rng(0)
 
 kc = filter._res_keys(res).index(corner_key)
 
-# --- SNR test: keep peaks with |z| > z99s[kc], then take the leftmost survivor
+# --- SNR test: keep peaks with |z| > z99s[kc], then rank survivors by |z|
 pk_c = filter.rank_smooth_peaks(margs, k=k99s[kc], tol=0.1)
 ipks_c = np.asarray(pk_c[kc]['peaks'])
 ok = np.abs(margs[kc]['z'][ipks_c]) > z99s[kc]
@@ -500,7 +547,7 @@ if not ok.any():
     raise RuntimeError('no peak in %s has |z| > %.2f' % (corner_key, z99s[kc]))
 
 cand = ipks_c[ok]
-cand = cand[np.argsort(grid_dict['l'][cand])]   # sort good peaks left -> right in l
+cand = cand[np.argsort(-np.abs(margs[kc]['z'][cand]))]   # sort good peaks highest -> lowest |z|
 for ii, ip in enumerate(cand):
     print('  [%i] l = %.2f deg, z = %+.2f' % (ii, grid_dict['l'][ip], margs[kc]['z'][ip]))
 
