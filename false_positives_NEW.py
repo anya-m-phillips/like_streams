@@ -201,7 +201,9 @@ for key in ['phi2', 'pm_phi1', 'pm_phi2']:
 
 
 # %%
-
+precision_limits = {'phi2': 500 * u.microarcsecond.to(u.deg),  # deg
+                    'pm_phi1': 0.2,                             # mas/yr
+                    'pm_phi2': 0.2}  
 def binned_wmean(phi1, x, xerr, edges):
     """Inverse-variance weighted mean of x in phi1 bins, with its uncertainty.
     The error is the weighted standard deviation / sqrt(N_eff), so it includes the
@@ -221,9 +223,6 @@ def binned_wmean(phi1, x, xerr, edges):
     n_eff = sum_w**2 / sum_ww                 # effective number of stars
     err = np.sqrt(np.clip(wvar, 0, None) / n_eff)
     return center, mean, err, count
-
-#%%
-np.random.randint(len(ssc_table))
 
 # %%
 rng = np.random.default_rng(np.random.randint(10000))
@@ -279,7 +278,7 @@ for j in range(1):
     axs[1].errorbar(real_c, real_mean, yerr=real_err, fmt='o', c='k', ms=3, capsize=2)
     for ax, lab in zip(axs, ['null', 'GD-1']):
         ax.axhline(0, c='gray', lw=0.5, ls='--')
-        ax.text(0.02, 0.9, lab, transform=ax.transAxes)
+        ax.text(0.02, 0.85, lab, transform=ax.transAxes)
         ax.set_ylabel(r'$\Delta\mu_{\phi_1}$ [mas/yr]' if pm_key == 'pm_phi1' else r'$\Delta\mu_{\phi_2}$ [mas/yr]')
     axs[1].set_xlabel(r'$\phi_1$ [deg]')
 
@@ -299,9 +298,7 @@ for j in range(1):
     all_gds.append(grid_dict)
 
 
-    precision_limits = {'phi2': 500 * u.microarcsecond.to(u.deg),  # deg
-                        'pm_phi1': 0.2,                             # mas/yr
-                        'pm_phi2': 0.2}  
+
     for key, lim in precision_limits.items():
         n_pass = np.sum(filter.obs_limit(ssc_table_null, key, precision_limit=lim))
         print("%-8s err <= %.3g: %i of %i stars pass (%.0f%%)" % (key, lim, n_pass, len(ssc_table_null), 100*n_pass/len(ssc_table_null)))
@@ -424,15 +421,15 @@ z99s, k99s = np.loadtxt(repo_path+"/data/null/noise_thresh.txt")
 #------------------------------------------#
 wprior = 'flat'
 GRID_KEYS = ['phi2','pm_phi1','pm_phi2'] # the dimensions to search. no v_gsr in this data.
-grid_dict = filter.make_grid_dict(ssc_table, #phi1_range=[-100,30], 
-                                  phi1_range=[5,10],
+grid_dict = filter.make_grid_dict(ssc_table_null, #phi1_range=[-100,30], 
+                                  phi1_range=None, #[5,10],
                                   grid_keys=GRID_KEYS,
                                   wprior='log', #<-- sample this in log space, mathematically treat as flat in future computing of the posterior. 
                                   phys_width_max=2.5,
-                                  phys_width_min=5*u.pc.to(u.kpc), 
-                                  n_points=400)
+                                  phys_width_min=25*u.pc.to(u.kpc), 
+                                  n_points=200)
 
-filter_window_factor = 3. # filter window half-width = filter_window_factor*max(w grid)
+filter_window_factor = 300000. # filter window half-width = filter_window_factor*max(w grid)
 unc=True
 # filter grid search
 res = filter.gridsearch(grid_dict, ssc_table, uncertainties=unc,
@@ -464,17 +461,17 @@ for dim in range(3):
 
     fig, [ax,ax2] = plt.subplots(2,1,figsize=[8,6], sharex=True)
     plt.subplots_adjust(wspace=0.03, hspace=0.03)
-    ax.scatter(ssc_table['phi1'], ssc_table[GRID_KEYS[dim]], c='k', s=1)
+    ax.scatter(ssc_table_null['phi1'], ssc_table_null[GRID_KEYS[dim]+"_noised"], c='k', s=1)
 
     zs = np.abs(margs[dim]['z'][ipks])
     
     ax2.plot(grid_dict['l'],margs[dim]['z'], c='k', lw=1)
 
-    false_alarm = (zs<2.5) | ghost_flags #z99s[dim]) | ghost_flags#(~smooth) #| ghost_flags |  #<-- or smth
+    false_alarm = (zs<z99s[dim]) | ghost_flags #z99s[dim]) | ghost_flags#(~smooth) #| ghost_flags |  #<-- or smth
     ax2.axhspan(-z99s[dim], z99s[dim], color='k', alpha=0.1)
     for kk, ipk in enumerate(ipks):
-        if kk>0:
-            continue
+        # if kk>0:
+        #     continue
         if false_alarm[kk]:
             continue
 
@@ -489,16 +486,17 @@ for dim in range(3):
         # print(A_pk)
         window_width = max(grid_dict['w']) * filter_window_factor
         ### this is a fudge; should be doing something more like marginal_A to get "best" slope and intercept parameters.
-        m_pk, b_pk = filter.fit_baseline(ssc_table, GRID_KEYS[dim], l_pk, w_pk, A_pk,
+        m_pk, b_pk = filter.fit_baseline(ssc_table_null, GRID_KEYS[dim], l_pk, w_pk, A_pk,
                                         prof['sig'][ipk, dim], #<-- instead of prof should be marginalizing like with w.
                                         window_width, uncertainties=unc,
                                         precision_limits=None)
 
-        xx = np.linspace(l_pk - (window_width/5), l_pk+(window_width/5), 400)
+        xx = np.linspace(l_pk - (window_width/1000000), l_pk+(window_width/1000000), 400)
         ax.plot(xx, filter.generic_signal(xx, A_pk, w_pk, l_pk, m_pk, b_pk), 
                 c='mediumseagreen',# if kk==zmax_idx else 'salmon', 
-                lw=2)# if kk==zmax_idx else 1)       
-        # ax.set_xlim(-40,-20)     
+                lw=3)# if kk==zmax_idx else 1)       
+        ax.set_xlim(-100,20)     
+        ax.set_ylim(min(ssc_table_null[GRID_KEYS[dim]+"_noised"]), max(ssc_table_null[GRID_KEYS[dim]+"_noised"]))
     ax.set_ylabel(labels[dim])
     ax2.set_ylabel(r'$A/\sigma$')
     ax2.set_xlabel(r'$\phi_1$')
